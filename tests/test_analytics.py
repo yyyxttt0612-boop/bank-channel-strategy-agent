@@ -1,6 +1,6 @@
 import pandas as pd
 import pytest
-from src.analytics import create_labels, grouped_performance, opportunity_table, scenario_projection
+from src.analytics import create_labels, grouped_performance, kpi_summary, opportunity_table, scenario_projection
 from src.data_io import validate_and_clean
 from src.demo_data import make_demo_data
 
@@ -17,6 +17,14 @@ def test_demo_data_and_validation():
     assert not errors
     assert len(clean) > 0
     assert clean.month.nunique() == 24
+
+def test_kpi_summary_handles_product_column_name():
+    clean = clean_demo()
+    summary = kpi_summary(clean)
+    assert summary["products"] == clean["product"].nunique()
+    assert summary["products"] == 6
+    product_performance = grouped_performance(clean, "product")
+    assert len(product_performance) == clean["product"].nunique()
 
 def test_performance_and_labels():
     clean = clean_demo()
