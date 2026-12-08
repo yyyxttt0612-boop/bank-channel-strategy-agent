@@ -1,0 +1,46 @@
+import pandas as pd
+import pytest
+from src.analytics import create_labels, grouped_performance, opportunity_table, scenario_projection
+from src.data_io import validate_and_clean
+from src.demo_data import make_demo_data
+
+def clean_demo():
+    clean, errors = validate_and_clean(make_demo_data(months=24))
+    assert not errors
+    return clean
+
+def test_demo_data_and_validation():
+    clean = clean_demo()
+    assert len(clean) > 0
+    assert clean.month.nunique() == 24
+
+def test_performance_and_labels():
+    clean = clean_demo()
+    perf = grouped_performance(clean, "province")
+    labels = create_labels(clean, "province")
+    assert "sales_amount" in perf.columns
+    assert "historical_tags" in labels.columns
+
+def test_opportunity_score_range_and_hard_gate():
+    opp = opportunity_table(clean_demo(), "province")
+    assert opp.opportunity_score.between(0, 100).all()
+    assert opp.hard_gate_status.str.contains("待人工核实").all()
+
+def test_scenario_projection_rows():
+    scenarios = scenario_projection(clean_demo(), years=3)
+    assert len(scenarios) == 9
+    assert set(scenarios.scenario) == {"谨慎", "基准", "乐观"}
+
+def test_invalid_dimension_rejected():
+    with pytest.raises(ValueError):
+        grouped_performance(clean_demo(), "customer_secret")
+
+def test_chinese_column_mapping_and_derived_net_flow():
+    raw = pd.DataFrame({
+        "日期": ["2026-01-01"], "银行": ["演示银行"], "分行": ["江苏分行"],
+        "省份": ["江苏"], "产品": ["演示基金"], "产品类型": ["固收"],
+        "销售额": [100], "赎回金额": [30], "期末保有": [500],
+    })
+    clean, errors = validate_and_clean(raw)
+    assert not errors
+    assert clean.iloc[0].net_flow == 70
