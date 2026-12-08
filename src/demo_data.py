@@ -37,7 +37,9 @@ def make_demo_data(months: int = 36, seed: int = 17) -> pd.DataFrame:
                         net_flow = sales - redemption
                         aum = max(0.0, base * 9 * (1 + trend) ** idx * cycle + net_flow * 2.4)
                         rows.append({
-                            "date": date, "bank": bank, "branch": branch, "province": province,
+                            "date": date,
+                            "month": date,  # Required by downstream monthly analytics and app filters.
+                            "bank": bank, "branch": branch, "province": province,
                             "product": product, "product_type": product_type,
                             "sales_amount": round(sales, 2), "redemption_amount": round(redemption, 2),
                             "net_flow": round(net_flow, 2), "end_aum": round(aum, 2),
