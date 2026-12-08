@@ -10,14 +10,27 @@
 
 > **重要：** 当前版本是可运行的分析型 MVP，不是已经连接公司内部系统的生产级自主 Agent。核心分析由可解释的数据分析函数完成，尚未连接企业 LLM、CRM、数据仓库、银行外部情报或权限中台。所有内置演示数据均为虚构数据。
 
-## 快速开始
+## 在线部署（首次需要授权）
+
+希望直接在浏览器中使用，可通过 Streamlit Community Cloud 将本仓库发布为网页应用：
+
+[![Deploy to Streamlit](https://static.streamlit.io/badges/streamlit_badge_black_white.svg)](https://share.streamlit.io/deploy?repository=yyyxttt0612-boop%2Fbank-channel-strategy-agent&branch=main&mainModule=app.py)
+
+1. 点击上方 **Deploy** 按钮，使用 Streamlit 账号登录并授权访问 GitHub 仓库。
+2. 确认 Repository 为 `yyyxttt0612-boop/bank-channel-strategy-agent`、Branch 为 `main`、Main file path 为 `app.py`。
+3. 点击 **Deploy**，等待首次构建完成。
+4. 发布成功后，Streamlit 会提供一个专属网页地址；以后可直接打开该地址使用。仓库更新后通常也会触发应用重新部署。
+
+**数据安全提醒：** 当前是演示型 MVP。请只使用虚构或经公司批准、充分脱敏的数据。不要把客户个人信息、银行未公开资料或内部销售数据上传到未经公司批准的云端环境。若公司不允许使用 Streamlit Cloud，应改为公司批准的内网部署。
+
+## 本地快速开始
 
     python -m venv .venv
     source .venv/bin/activate
     pip install -r requirements.txt
     streamlit run app.py
 
-Windows 用户请使用 .venv\Scripts\activate 激活环境。
+Windows 用户请使用 .venv\\Scripts\\activate 激活环境。
 
 ## 功能模块
 
