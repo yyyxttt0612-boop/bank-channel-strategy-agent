@@ -10,7 +10,11 @@ def clean_demo():
     return clean
 
 def test_demo_data_and_validation():
-    clean = clean_demo()
+    raw_demo = make_demo_data(months=24)
+    assert "month" in raw_demo.columns
+    assert raw_demo.month.nunique() == 24
+    clean, errors = validate_and_clean(raw_demo)
+    assert not errors
     assert len(clean) > 0
     assert clean.month.nunique() == 24
 
