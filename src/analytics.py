@@ -21,13 +21,15 @@ def _latest_aum_rows(df: pd.DataFrame) -> pd.DataFrame:
 def kpi_summary(df: pd.DataFrame) -> dict:
     if df.empty:
         return {"sales": 0.0, "redemption": 0.0, "net_flow": 0.0, "aum": 0.0, "branches": 0, "products": 0}
+    latest_rows = _latest_aum_rows(df)
     return {
-        "sales": float(df.sales_amount.sum()),
-        "redemption": float(df.redemption_amount.sum()),
-        "net_flow": float(df.net_flow.sum()),
-        "aum": float(_latest_aum_rows(df).end_aum.sum()),
-        "branches": int(df.branch.nunique()),
-        "products": int(df.product.nunique()),
+        "sales": float(df["sales_amount"].sum()),
+        "redemption": float(df["redemption_amount"].sum()),
+        "net_flow": float(df["net_flow"].sum()),
+        "aum": float(latest_rows["end_aum"].sum()),
+        "branches": int(df["branch"].nunique()),
+        # Use bracket access: DataFrame.product is a pandas method, not the product column.
+        "products": int(df["product"].nunique()),
     }
 
 def monthly_trend(df: pd.DataFrame, group: str | None = None) -> pd.DataFrame:
