@@ -151,6 +151,13 @@ def test_management_watchlist_prioritizes_attention_gaps():
     assert "客群数据缺口" in set(watch["关注事项"])
     assert "资源投入产出不可衡量" in set(watch["关注事项"])
 
+    # Customer labels without customer-count snapshots are not sufficient for penetration analysis.
+    segment_only = clean.drop(columns=[
+        "customer_count", "new_customer_count", "active_customer_count", "customer_asset_aum",
+    ])
+    partial_watch = management_watchlist(segment_only)
+    assert "客群规模口径不完整" in set(partial_watch["关注事项"])
+
 
 def test_scenario_reference_exposes_historical_basis():
     result = scenario_reference(clean_demo())

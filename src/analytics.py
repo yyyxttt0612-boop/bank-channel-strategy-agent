@@ -145,11 +145,12 @@ def compare_periods(
             "同比变化率": yoy_delta / abs(y) if pd.notna(yoy_delta) and pd.notna(y) and y != 0 else np.nan,
         })
     result = pd.DataFrame(rows)
-    result.attrs["current_months"] = current["months"]
-    result.attrs["prior_months"] = prior["months"]
-    result.attrs["year_months"] = year["months"]
-    result.attrs["current_start"] = start
-    result.attrs["current_end"] = end
+    # Keep attrs JSON-safe for Streamlit / Arrow table serialization.
+    result.attrs["current_months"] = int(current["months"])
+    result.attrs["prior_months"] = int(prior["months"])
+    result.attrs["year_months"] = int(year["months"])
+    result.attrs["current_start"] = start.date().isoformat()
+    result.attrs["current_end"] = end.date().isoformat()
     return result
 
 
@@ -271,6 +272,11 @@ def management_watchlist(df: pd.DataFrame) -> pd.DataFrame:
         add("P2", "客群数据缺口", "当前经营数据没有客群分类字段",
             "补充经授权的聚合客群规模、资产分层、风险偏好和客户来源数据",
             "客群数、客群保有、客群净流入、分层转化", "缺少客群维度，无法验证客群深耕机会")
+    elif not m["customer_count_available"]:
+        add("P2", "客群规模口径不完整", "已有客群标签或销售记录，但缺少客户人数快照",
+            "补充客群客户数、活跃客户数、新增客户数；有条件时补充客群资产保有和可触达客群总量",
+            "客户人数占比、活跃率、新增客户、客群保有、客群渗透率（具备分母后）",
+            "只有客群标签和销售额不能计算客户占比、渗透率或客群资产空间")
     if not m["resource_cost_available"]:
         add("P2", "资源投入产出不可衡量", "未提供渠道费用、活动成本或人力投入字段",
             "先在重点试点记录活动费用、渠道费用和团队投入，再计算单位成本产出",
