@@ -248,6 +248,39 @@ def test_management_watchlist_prioritizes_attention_gaps():
     assert "客群规模口径不完整" in set(partial_watch["关注事项"])
 
 
+
+def test_branch_concentration_alert_uses_peer_count_adjusted_hhi():
+    base = {
+        "date": pd.Timestamp("2026-01-01"),
+        "month": pd.Timestamp("2026-01-01"),
+        "bank": "示例银行",
+        "province": "江苏",
+        "product": "示例产品",
+        "product_type": "固收",
+        "redemption_amount": 30.0,
+        "net_flow": 70.0,
+        "end_aum": 1000.0,
+    }
+    balanced_rows = []
+    for index in range(4):
+        row = dict(base)
+        row["branch"] = f"分行{index + 1}"
+        row["sales_amount"] = 100.0
+        balanced_rows.append(row)
+    balanced = pd.DataFrame(balanced_rows)
+    balanced_metrics = management_metrics(balanced)
+    assert balanced_metrics["active_branch_count"] == 4
+    assert balanced_metrics["top3_branch_share"] > 0.70
+    assert balanced_metrics["branch_hhi"] == pytest.approx(0.25)
+    assert "分支行贡献集中" not in set(management_watchlist(balanced)["关注事项"])
+
+    concentrated = balanced.copy()
+    concentrated["sales_amount"] = [400.0, 10.0, 10.0, 10.0]
+    concentrated["redemption_amount"] = concentrated["sales_amount"] * 0.30
+    concentrated["net_flow"] = concentrated["sales_amount"] - concentrated["redemption_amount"]
+    watch = management_watchlist(concentrated)
+    assert "分支行贡献集中" in set(watch["关注事项"])
+
 def test_scenario_reference_exposes_historical_basis():
     result = scenario_reference(clean_demo())
     assert result["has_24m_comparison"]
