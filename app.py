@@ -210,8 +210,8 @@ k3.metric("最新期末保有", money(kpi["aum"]))
 k4.metric("合作总行", f"{kpi['banks']:,} 家")
 k5.metric("分支机构", f"{kpi['branches']:,} 家")
 
-tab_overview, tab_org, tab_product, tab_opportunity, tab_strategy, tab_quality = st.tabs(
-    ["经营驾驶舱", "组织架构下钻", "产品经营", "增长机会", "战略情景", "数据质量"]
+tab_overview, tab_org, tab_product, tab_profile, tab_opportunity, tab_strategy, tab_quality = st.tabs(
+    ["经营驾驶舱", "组织架构下钻", "产品经营", "经营画像", "增长机会", "战略情景", "数据质量"]
 )
 
 with tab_overview:
@@ -408,6 +408,25 @@ with tab_product:
         )
         heat.update_layout(height=max(250, 70 * len(cross)), margin=dict(t=10, l=10, r=10, b=10))
         st.plotly_chart(heat, use_container_width=True)
+
+with tab_profile:
+    st.subheader("银行与区域经营画像")
+    st.markdown(
+        '<div class="section-note">用历史数据形成动态描述性标签，帮助识别高贡献、净流入表现较好或需要关注的经营单元。</div>',
+        unsafe_allow_html=True,
+    )
+    profile_label = st.selectbox("画像对象", ["总行", "省份", "产品类型"], key="profile_dimension")
+    profile_dimension = {"总行": "bank", "省份": "province", "产品类型": "product_type"}[profile_label]
+    profiles = create_labels(df, profile_dimension)
+    if not profiles.empty:
+        st.dataframe(display_performance_table(profiles), use_container_width=True, hide_index=True)
+        st.download_button(
+            "下载当前画像标签 CSV",
+            profiles.to_csv(index=False).encode("utf-8-sig"),
+            file_name=f"channel_profile_{profile_dimension}.csv",
+            mime="text/csv",
+        )
+    st.caption("画像标签随当前筛选期间动态变化，只描述样本表现，不代表永久属性或因果判断。")
 
 with tab_opportunity:
     st.subheader("增长机会与经营短板")
