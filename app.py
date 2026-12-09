@@ -1,13 +1,12 @@
 from __future__ import annotations
 
+import html
 import importlib
 import pandas as pd
 import plotly.express as px
 import streamlit as st
 
-# Streamlit may rerun app.py in a warm process after pulling a GitHub commit.
-# Explicitly reload the analytics module so newly added functions are not hidden
-# behind Python's cached src.analytics module from an earlier app revision.
+# Reload analytics after GitHub hot updates in a warm Streamlit process.
 import src.analytics as channel_analytics
 channel_analytics = importlib.reload(channel_analytics)
 
@@ -34,18 +33,18 @@ st.markdown(
     """
     <style>
       .stApp { background: #f4f7fb; }
-      .block-container { max-width: 1580px; padding-top: 1.3rem; padding-bottom: 3rem; }
+      .block-container { max-width: 1580px; padding-top: 1.1rem; padding-bottom: 3rem; }
       [data-testid="stHeader"] { background: rgba(244,247,251,0.85); }
       [data-testid="stMetric"] {
         background: #ffffff; border: 1px solid #e5eaf2; border-radius: 14px;
-        padding: 15px 17px; box-shadow: 0 2px 8px rgba(25,45,75,0.035);
+        padding: 14px 16px; box-shadow: 0 2px 8px rgba(25,45,75,0.035);
       }
       [data-testid="stMetricLabel"] { color: #62718a; font-size: 0.82rem; }
       [data-testid="stMetricValue"] { color: #14243a; font-weight: 700; }
       div[data-testid="stTabs"] button { font-weight: 600; }
       .hero {
         background: linear-gradient(115deg, #142b49 0%, #1d4567 70%, #24627a 100%);
-        color: white; padding: 22px 26px; border-radius: 18px; margin-bottom: 18px;
+        color: white; padding: 22px 26px; border-radius: 18px; margin-bottom: 16px;
       }
       .hero-kicker { color: #b9d7e8; font-size: 0.78rem; letter-spacing: .08em; }
       .hero-title { color: white; font-size: 1.7rem; font-weight: 700; margin: 5px 0 4px; }
@@ -56,10 +55,30 @@ st.markdown(
         border: 1px solid #d7e5ef; padding: 5px 10px; border-radius: 8px;
         margin: 2px 4px 2px 0; font-size: .83rem; font-weight: 600;
       }
+      .tag {
+        display: inline-block; padding: 5px 9px; margin: 3px 5px 3px 0;
+        border-radius: 8px; background: #edf3f8; color: #24445f;
+        border: 1px solid #dce7ef; font-size: .84rem;
+      }
+      .tag-risk { background: #fff2ed; color: #8d3b21; border-color: #f4d6c8; }
+      .tag-good { background: #eaf6f1; color: #22634c; border-color: #cfe8dc; }
+      .subtle-card {
+        background: white; border: 1px solid #e5eaf2; border-radius: 13px;
+        padding: 14px 16px; min-height: 94px;
+      }
     </style>
     """,
     unsafe_allow_html=True,
 )
+
+SIGNAL_COLUMNS = [
+    "publish_date", "signal_category", "signal_summary", "product_type_scope",
+    "source_url", "verification_status",
+    "cautious_net_impact_pp", "base_net_impact_pp", "optimistic_net_impact_pp",
+    "cautious_sales_impact_pp", "base_sales_impact_pp", "optimistic_sales_impact_pp",
+]
+
+SIGNAL_TEMPLATE = pd.DataFrame(columns=SIGNAL_COLUMNS)
 
 
 def money(value: float) -> str:
@@ -72,8 +91,12 @@ def money(value: float) -> str:
     return f"{value:,.0f}"
 
 
-def filter_scope(data: pd.DataFrame, bank: str | None = None,
-                 province: str | None = None, branch: tuple | str | None = None) -> pd.DataFrame:
+def filter_scope(
+    data: pd.DataFrame,
+    bank: str | None = None,
+    province: str | None = None,
+    branch: tuple | str | None = None,
+) -> pd.DataFrame:
     out = data
     if bank and bank != "全部总行":
         out = out[out["bank"].astype(str) == bank]
@@ -90,28 +113,32 @@ def filter_scope(data: pd.DataFrame, bank: str | None = None,
     return out
 
 
-def display_performance_table(data: pd.DataFrame, include_org: bool = False) -> pd.DataFrame:
-    """Create a presentation-only Chinese view without changing the analytical data."""
+def display_performance_table(data: pd.DataFrame) -> pd.DataFrame:
     rename = {
         "bank": "总行", "province": "省份", "branch": "分支行",
         "product": "产品", "product_type": "产品类型",
         "sales_amount": "累计销售额", "redemption_amount": "累计赎回额",
         "net_flow": "累计净流入", "latest_aum": "最新期末保有",
         "end_aum": "期末保有", "products": "产品数", "active_months": "活跃月份",
-        "net_flow_rate": "净流入率", "sales_share": "销售贡献占比",
-        "recent_12m_sales": "近12个月销售额", "prior_12m_sales": "前12个月销售额",
-        "sales_growth": "销售同比变化", "net_flow_change": "净流入变化",
-        "branches": "分支行数", "historical_tags": "经营特征标签",
-        "tag_method": "标签方法", "tag_window_start": "标签开始", "tag_window_end": "标签结束",
-        "sample_rows": "样本行数",
+        "net_flow_rate": "累计净流入率", "net_flow_rate_12m": "近12个月净流入率",
+        "sales_share": "销售贡献占比", "sales_growth": "近12个月销售同比",
+        "net_flow_change": "净流入变化", "branches": "分支行数",
+        "historical_tags": "综合画像", "tag_method": "标签规则",
+        "tag_window_start": "画像开始日期", "tag_window_end": "画像结束日期",
+        "sample_rows": "样本行数", "sample_months": "样本月份",
+        "scale_tags": "规模贡献类", "growth_tags": "增长动能类",
+        "flow_quality_tags": "资金质量类", "risk_tags": "风险预警类",
+        "coverage_tags": "网点覆盖类", "portfolio_tags": "产品结构类",
+        "sales_volatility": "销售波动系数", "redemption_rate": "赎回率",
+        "product_hhi": "产品集中度HHI",
     }
     out = data.rename(columns=rename).copy()
-    if "净流入率" in out:
-        out["净流入率"] = out["净流入率"].map(lambda v: f"{v:.1%}" if pd.notna(v) else "—")
-    if "销售贡献占比" in out:
-        out["销售贡献占比"] = out["销售贡献占比"].map(lambda v: f"{v:.1%}" if pd.notna(v) else "—")
-    if "销售同比变化" in out:
-        out["销售同比变化"] = out["销售同比变化"].map(lambda v: f"{v:+.1%}" if pd.notna(v) else "数据不足")
+    for col in ["累计净流入率", "近12个月净流入率", "销售贡献占比"]:
+        if col in out:
+            out[col] = out[col].map(lambda v: f"{v:.1%}" if pd.notna(v) else "—")
+    for col in ["近12个月销售同比"]:
+        if col in out:
+            out[col] = out[col].map(lambda v: f"{v:+.1%}" if pd.notna(v) else "样本不足")
     return out
 
 
@@ -122,12 +149,8 @@ def make_tree_chart(data: pd.DataFrame, metric: str = "sales_amount"):
     if grouped.empty or grouped[metric].sum() <= 0:
         return None
     fig = px.sunburst(
-        grouped,
-        path=["bank", "province", "branch"],
-        values=metric,
-        color=metric,
-        color_continuous_scale="Blues",
-        maxdepth=3,
+        grouped, path=["bank", "province", "branch"], values=metric,
+        color=metric, color_continuous_scale="Blues", maxdepth=3,
     )
     fig.update_traces(
         textinfo="label+percent entry",
@@ -135,18 +158,16 @@ def make_tree_chart(data: pd.DataFrame, metric: str = "sales_amount"):
         hovertemplate="<b>%{label}</b><br>金额：%{value:,.0f}<br>占上级：%{percentParent:.1%}<extra></extra>",
     )
     fig.update_layout(
-        margin=dict(t=10, l=10, r=10, b=10),
-        height=490,
-        coloraxis_showscale=False,
-        paper_bgcolor="rgba(0,0,0,0)",
+        margin=dict(t=10, l=10, r=10, b=10), height=470,
+        coloraxis_showscale=False, paper_bgcolor="rgba(0,0,0,0)",
         font=dict(color="#24364b"),
     )
     return fig
 
 
-def load_data() -> tuple[pd.DataFrame, str, str | None]:
+def load_data() -> tuple[pd.DataFrame, str]:
     st.sidebar.markdown("## 数据工作区")
-    source = st.sidebar.radio("数据来源", ["虚构演示数据", "上传新数据"], horizontal=False)
+    source = st.sidebar.radio("数据来源", ["虚构演示数据", "上传新数据"])
     if source == "上传新数据":
         uploaded = st.sidebar.file_uploader("上传销售明细", type=["csv", "xlsx"])
         if uploaded is None:
@@ -165,11 +186,66 @@ def load_data() -> tuple[pd.DataFrame, str, str | None]:
                 st.write(f"- {error}")
             st.stop()
         st.sidebar.success(f"已载入 {len(data):,} 行")
-        return data, f"上传文件：{uploaded.name}", uploaded.name
-    return make_demo_data(), "虚构演示数据（不代表真实银行或基金）", None
+        return data, f"上传文件：{uploaded.name}"
+    return make_demo_data(), "虚构演示数据（不代表真实银行或基金）"
 
 
-df_raw, data_source_label, uploaded_name = load_data()
+def profile_tag_html(value: str, risk: bool = False) -> str:
+    values = [x.strip() for x in str(value).split(" / ") if x.strip()]
+    if not values:
+        values = ["待观察"]
+    css = "tag tag-risk" if risk else "tag tag-good"
+    return " ".join(f'<span class="{css}">{html.escape(item)}</span>' for item in values)
+
+
+def load_signal_file(uploaded) -> pd.DataFrame:
+    if uploaded is None:
+        return SIGNAL_TEMPLATE.copy()
+    source = pd.read_csv(uploaded) if uploaded.name.lower().endswith(".csv") else pd.read_excel(uploaded)
+    missing = [c for c in SIGNAL_COLUMNS if c not in source.columns]
+    for col in missing:
+        source[col] = pd.NA if col == "publish_date" else (
+            0.0 if col.endswith("_pp") else ""
+        )
+    return source[SIGNAL_COLUMNS].copy()
+
+
+def calculate_external_adjustments(signals: pd.DataFrame, data: pd.DataFrame) -> tuple[dict, pd.DataFrame]:
+    """Convert verified signal impacts (percentage points) into annual growth adjustments."""
+    names = ["谨慎", "基准", "乐观"]
+    impact = {name: [0.0, 0.0] for name in names}
+    if signals.empty:
+        return {name: tuple(values) for name, values in impact.items()}, pd.DataFrame()
+
+    signals = signals.copy()
+    signals["signal_summary"] = signals["signal_summary"].fillna("").astype(str).str.strip()
+    signals["verification_status"] = signals["verification_status"].fillna("待核验").astype(str)
+    valid = signals[
+        signals["signal_summary"].ne("")
+        & signals["verification_status"].eq("已核验")
+    ].copy()
+    if valid.empty:
+        return {name: tuple(values) for name, values in impact.items()}, valid
+
+    latest = pd.Timestamp(data.month.max()).to_period("M").to_timestamp()
+    start = latest - pd.DateOffset(months=11)
+    recent = data[data.month.between(start, latest)]
+    mix = recent.groupby("product_type")["sales_amount"].sum()
+    total = float(mix.sum())
+    for _, row in valid.iterrows():
+        scope = str(row.get("product_type_scope", "全部产品") or "全部产品")
+        exposure = 1.0 if scope in ("全部产品", "全部", "所有") else (
+            float(mix.get(scope, 0.0)) / total if total > 0 else 0.0
+        )
+        for scenario, label in zip(names, ["cautious", "base", "optimistic"]):
+            net_pp = pd.to_numeric(row.get(f"{label}_net_impact_pp", 0), errors="coerce")
+            sales_pp = pd.to_numeric(row.get(f"{label}_sales_impact_pp", 0), errors="coerce")
+            impact[scenario][0] += (0.0 if pd.isna(net_pp) else float(net_pp)) / 100 * exposure
+            impact[scenario][1] += (0.0 if pd.isna(sales_pp) else float(sales_pp)) / 100 * exposure
+    return {name: tuple(values) for name, values in impact.items()}, valid
+
+
+df_raw, data_source_label = load_data()
 if df_raw.empty:
     st.warning("当前数据为空，没有可分析的记录。")
     st.stop()
@@ -179,10 +255,7 @@ max_date = df_raw["month"].max().date()
 st.sidebar.markdown("---")
 st.sidebar.markdown("### 全局筛选")
 date_range = st.sidebar.date_input(
-    "统计期间",
-    value=(min_date, max_date),
-    min_value=min_date,
-    max_value=max_date,
+    "统计期间", value=(min_date, max_date), min_value=min_date, max_value=max_date,
 )
 if isinstance(date_range, (tuple, list)) and len(date_range) == 2:
     start_date, end_date = pd.Timestamp(date_range[0]), pd.Timestamp(date_range[1])
@@ -194,17 +267,16 @@ bank_list = sorted(df["bank"].dropna().astype(str).unique().tolist())
 selected_bank_global = st.sidebar.selectbox("总行范围", ["全部总行", *bank_list])
 if selected_bank_global != "全部总行":
     df = df[df["bank"].astype(str) == selected_bank_global].copy()
-
 if df.empty:
     st.warning("当前筛选条件下没有记录，请扩大统计期间或调整总行范围。")
     st.stop()
 
 st.markdown(
-    f"""
+    """
     <div class="hero">
       <div class="hero-kicker">BANK CHANNEL STRATEGY WORKBENCH</div>
       <div class="hero-title">银行渠道战略经营工作台</div>
-      <div class="hero-sub">从总行到分支机构，贯通经营诊断、组织下钻、产品表现与增长机会</div>
+      <div class="hero-sub">历史经营诊断 · 动态画像 · 增长机会 · 外部环境驱动的战略情景</div>
     </div>
     """,
     unsafe_allow_html=True,
@@ -220,22 +292,23 @@ k1.metric("累计销售额", money(kpi["sales"]))
 k2.metric("累计净流入", money(kpi["net_flow"]))
 k3.metric("最新期末保有", money(kpi["aum"]))
 k4.metric("合作总行", f"{kpi['banks']:,} 家")
-k5.metric("分支机构", f"{kpi['branches']:,} 家")
+k5.metric("分支机构路径", f"{kpi['branches']:,} 家")
 
-tab_overview, tab_org, tab_product, tab_profile, tab_opportunity, tab_strategy, tab_quality = st.tabs(
-    ["经营驾驶舱", "组织架构下钻", "产品经营", "经营画像", "增长机会", "战略情景", "数据质量"]
+tab_history, tab_product, tab_profile, tab_opportunity, tab_strategy, tab_quality = st.tabs(
+    ["历史经营分析", "产品经营", "经营画像", "增长机会", "战略情景", "数据质量"]
 )
 
-with tab_overview:
-    st.subheader("整体经营表现")
-    st.markdown('<div class="section-note">先看总量和变化，再看销售贡献来自哪些总行与产品类型。</div>', unsafe_allow_html=True)
+with tab_history:
+    st.subheader("历史经营总览")
+    st.markdown(
+        '<div class="section-note">同一窗口查看整体经营趋势、总行贡献、产品结构，并向下钻取总行、省份和分支行。</div>',
+        unsafe_allow_html=True,
+    )
     trend = monthly_trend(df)
     if not trend.empty:
         trend_long = trend.melt(
-            id_vars="month",
-            value_vars=["sales_amount", "net_flow"],
-            var_name="metric",
-            value_name="amount",
+            id_vars="month", value_vars=["sales_amount", "net_flow"],
+            var_name="metric", value_name="amount",
         )
         trend_long["metric"] = trend_long["metric"].map({"sales_amount": "销售额", "net_flow": "净流入"})
         fig = px.line(
@@ -244,7 +317,7 @@ with tab_overview:
             color_discrete_map={"销售额": "#2673a6", "净流入": "#21a179"},
         )
         fig.update_layout(
-            height=340, margin=dict(t=20, l=10, r=10, b=10),
+            height=330, margin=dict(t=15, l=10, r=10, b=10),
             legend_title_text="", paper_bgcolor="rgba(0,0,0,0)",
             plot_bgcolor="rgba(0,0,0,0)", hovermode="x unified",
         )
@@ -257,13 +330,11 @@ with tab_overview:
         if not bank_perf.empty:
             bank_fig = px.bar(
                 bank_perf, x="sales_amount", y="bank", orientation="h",
-                text="sales_amount", color="net_flow",
-                color_continuous_scale="RdYlGn",
-                labels={"sales_amount": "累计销售额", "bank": "总行", "net_flow": "累计净流入"},
+                color="net_flow_rate", color_continuous_scale="RdYlGn",
+                labels={"sales_amount": "累计销售额", "bank": "总行", "net_flow_rate": "累计净流入率"},
             )
-            bank_fig.update_traces(texttemplate="%{x:,.0f}", textposition="outside", cliponaxis=False)
             bank_fig.update_layout(
-                height=max(280, 55 * len(bank_perf)), margin=dict(t=10, l=10, r=70, b=10),
+                height=max(260, 55 * len(bank_perf)), margin=dict(t=10, l=10, r=65, b=10),
                 coloraxis_showscale=False, paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
             )
             st.plotly_chart(bank_fig, use_container_width=True)
@@ -276,36 +347,27 @@ with tab_overview:
                 labels={"product_type": "产品类型", "sales_amount": "销售额"},
             )
             type_fig.update_traces(textposition="inside", textinfo="label+percent")
-            type_fig.update_layout(
-                height=340, margin=dict(t=10, l=10, r=10, b=10),
-                paper_bgcolor="rgba(0,0,0,0)", showlegend=False,
-            )
+            type_fig.update_layout(height=330, margin=dict(t=10, l=10, r=10, b=10), showlegend=False)
             st.plotly_chart(type_fig, use_container_width=True)
 
-    st.markdown("#### 各总行经营摘要")
-    bank_view = display_performance_table(bank_perf)
-    if not bank_view.empty:
-        st.dataframe(bank_view, use_container_width=True, hide_index=True)
-    st.caption("期末保有按当前数据中各机构—产品组合最新一期记录汇总；销售额、净流入和期末保有不是同一口径。")
-
-with tab_org:
-    st.subheader("总行 → 省份 → 分支行")
+    st.divider()
+    st.subheader("组织层级下钻")
     st.markdown(
-        '<div class="section-note">组织关系不是把“分支行名称”单独排名，而是保留其所属总行与省份。选择任一层级，下面的指标、图表和明细都会同步下钻。</div>',
+        '<div class="section-note">选择总行后，省份列表会随之收敛；选择省份后，分支行列表进一步收敛。所有图表和指标使用同一筛选范围，分支行始终保留所属总行与省份。</div>',
         unsafe_allow_html=True,
     )
     org_all = organization_performance(df)
     if org_all.empty:
         st.warning("数据中缺少总行、省份或分支行字段，暂时无法构建完整组织树。")
     else:
-        f1, f2, f3 = st.columns([1.1, 1, 1.2])
+        f1, f2, f3 = st.columns([1.1, 1, 1.5])
         org_banks = ["全部总行", *sorted(org_all["bank"].dropna().astype(str).unique().tolist())]
         with f1:
-            org_bank = st.selectbox("第 1 层｜总行", org_banks, key="org_bank")
+            org_bank = st.selectbox("第 1 层｜总行", org_banks, key="history_org_bank")
         org_scope_1 = org_all if org_bank == "全部总行" else org_all[org_all["bank"].astype(str) == org_bank]
         provinces = ["全部省份", *sorted(org_scope_1["province"].dropna().astype(str).unique().tolist())]
         with f2:
-            org_province = st.selectbox("第 2 层｜省份", provinces, key="org_province")
+            org_province = st.selectbox("第 2 层｜省份", provinces, key="history_org_province")
         org_scope_2 = org_scope_1 if org_province == "全部省份" else org_scope_1[org_scope_1["province"].astype(str) == org_province]
         branch_records = org_scope_2[["bank", "province", "branch"]].drop_duplicates()
         branch_options = [None] + sorted(
@@ -313,21 +375,19 @@ with tab_org:
         )
         with f3:
             org_branch = st.selectbox(
-                "第 3 层｜分支行",
-                branch_options,
+                "第 3 层｜分支行", branch_options,
                 format_func=lambda value: "全部分支行" if value is None else " / ".join(value),
-                key="org_branch",
+                key="history_org_branch",
             )
 
         org_data = filter_scope(df, org_bank, org_province, org_branch)
         org_kpi = kpi_summary(org_data)
-        if org_branch is not None:
-            path_parts = list(org_branch)
-        else:
-            path_parts = [p for p in [org_bank, org_province] if p and not p.startswith("全部")]
+        path_parts = list(org_branch) if org_branch is not None else [
+            p for p in [org_bank, org_province] if p and not p.startswith("全部")
+        ]
         st.markdown(
             "当前观察路径：" + " ".join(
-                f'<span class="path-chip">{part}</span>' for part in (path_parts or ["全部合作银行"])
+                f'<span class="path-chip">{html.escape(part)}</span>' for part in (path_parts or ["全部合作银行"])
             ),
             unsafe_allow_html=True,
         )
@@ -337,15 +397,15 @@ with tab_org:
         o3.metric("当前层级期末保有", money(org_kpi["aum"]))
         o4.metric("覆盖分支机构", f"{org_kpi['branches']:,} 家")
 
-        chart_col, insight_col = st.columns([1.15, 1])
+        chart_col, rank_col = st.columns([1.05, 1])
         with chart_col:
-            st.markdown("#### 组织贡献结构")
+            st.markdown("#### 总行 → 省份 → 分支行贡献结构")
             tree_fig = make_tree_chart(org_data, "sales_amount")
             if tree_fig is not None:
                 st.plotly_chart(tree_fig, use_container_width=True)
             else:
                 st.info("当前筛选范围内没有可用于组织结构图的正销售额。")
-        with insight_col:
+        with rank_col:
             st.markdown("#### 分支行表现排名")
             branch_view = organization_performance(org_data)
             if not branch_view.empty:
@@ -355,7 +415,7 @@ with tab_org:
                 bfig = px.bar(
                     branch_view, x="sales_amount", y="org_path", orientation="h",
                     color="net_flow_rate", color_continuous_scale="RdYlGn",
-                    labels={"sales_amount": "累计销售额", "org_path": "总行 / 省份 / 分支行", "net_flow_rate": "净流入率"},
+                    labels={"sales_amount": "累计销售额", "org_path": "总行 / 省份 / 分支行", "net_flow_rate": "累计净流入率"},
                     hover_data=["bank", "province", "branch", "net_flow", "latest_aum"],
                 )
                 bfig.update_layout(
@@ -364,32 +424,29 @@ with tab_org:
                 )
                 st.plotly_chart(bfig, use_container_width=True)
 
-        st.markdown("#### 组织明细（保留完整归属路径）")
-        branch_table = display_performance_table(
-            organization_performance(org_data).sort_values("sales_amount", ascending=False)
-        )
-        if not branch_table.empty:
-            st.dataframe(branch_table, use_container_width=True, hide_index=True)
-            st.download_button(
-                "下载当前组织范围明细 CSV",
-                branch_table.to_csv(index=False).encode("utf-8-sig"),
-                file_name="organization_performance.csv",
-                mime="text/csv",
+        with st.expander("查看当前组织范围的完整明细与下载"):
+            branch_table = display_performance_table(
+                organization_performance(org_data).sort_values("sales_amount", ascending=False)
             )
+            if not branch_table.empty:
+                st.dataframe(branch_table, use_container_width=True, hide_index=True)
+                st.download_button(
+                    "下载当前组织范围 CSV", branch_table.to_csv(index=False).encode("utf-8-sig"),
+                    file_name="organization_performance.csv", mime="text/csv",
+                )
 
         if org_branch is not None:
             st.markdown("#### 当前分支行的产品结构与月度走势")
-            branch_data = org_data
             c1, c2 = st.columns(2)
             with c1:
-                product_mix = branch_data.groupby("product_type", as_index=False)["sales_amount"].sum()
+                product_mix = org_data.groupby("product_type", as_index=False)["sales_amount"].sum()
                 if not product_mix.empty:
                     st.plotly_chart(
                         px.pie(product_mix, names="product_type", values="sales_amount", hole=0.5),
                         use_container_width=True,
                     )
             with c2:
-                branch_trend = monthly_trend(branch_data)
+                branch_trend = monthly_trend(org_data)
                 st.plotly_chart(
                     px.line(branch_trend, x="month", y="sales_amount", markers=True,
                             labels={"month": "月份", "sales_amount": "销售额"}),
@@ -411,7 +468,7 @@ with tab_product:
         product_fig = px.bar(
             product_perf.sort_values("sales_amount"), x="sales_amount", y=dimension,
             orientation="h", color="net_flow_rate", color_continuous_scale="RdYlGn",
-            labels={"sales_amount": "累计销售额", dimension: product_dimension, "net_flow_rate": "净流入率"},
+            labels={"sales_amount": "累计销售额", dimension: product_dimension, "net_flow_rate": "累计净流入率"},
             hover_data=["net_flow", "latest_aum", "branches"],
         )
         product_fig.update_layout(
@@ -419,13 +476,12 @@ with tab_product:
             coloraxis_showscale=False, paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
         )
         st.plotly_chart(product_fig, use_container_width=True)
-        st.dataframe(display_performance_table(product_perf), use_container_width=True, hide_index=True)
+        with st.expander("查看产品经营明细"):
+            st.dataframe(display_performance_table(product_perf), use_container_width=True, hide_index=True)
 
     st.markdown("#### 总行 × 产品类型")
-    cross = product_data.pivot_table(
-        index="bank", columns="product_type", values="sales_amount",
-        aggfunc="sum", fill_value=0,
-    )
+    cross = product_data.pivot_table(index="bank", columns="product_type", values="sales_amount",
+                                     aggfunc="sum", fill_value=0)
     if not cross.empty:
         heat = px.imshow(
             cross, aspect="auto", color_continuous_scale="Blues",
@@ -435,80 +491,326 @@ with tab_product:
         st.plotly_chart(heat, use_container_width=True)
 
 with tab_profile:
-    st.subheader("银行与区域经营画像")
+    st.subheader("动态经营画像")
     st.markdown(
-        '<div class="section-note">用历史数据形成动态描述性标签，帮助识别高贡献、净流入表现较好或需要关注的经营单元。</div>',
+        '<div class="section-note">画像不再以数据表为主，而是按经营维度生成标签卡、经营特征雷达和可追溯依据。</div>',
         unsafe_allow_html=True,
     )
     profile_label = st.selectbox("画像对象", ["总行", "省份", "产品类型"], key="profile_dimension")
     profile_dimension = {"总行": "bank", "省份": "province", "产品类型": "product_type"}[profile_label]
     profiles = create_labels(df, profile_dimension)
     if not profiles.empty:
-        st.dataframe(display_performance_table(profiles), use_container_width=True, hide_index=True)
-        st.download_button(
-            "下载当前画像标签 CSV",
-            profiles.to_csv(index=False).encode("utf-8-sig"),
-            file_name=f"channel_profile_{profile_dimension}.csv",
-            mime="text/csv",
-        )
-    st.caption("画像标签随当前筛选期间动态变化，只描述样本表现，不代表永久属性或因果判断。")
+        profile_names = profiles[profile_dimension].astype(str).tolist()
+        selected_profile = st.selectbox("选择观察对象", profile_names, key="profile_entity")
+        profile = profiles[profiles[profile_dimension].astype(str) == selected_profile].iloc[0]
+
+        st.markdown(f"### {html.escape(selected_profile)}")
+        meta1, meta2, meta3, meta4 = st.columns(4)
+        meta1.metric("累计销售额", money(profile.sales_amount))
+        meta2.metric("近12个月销售同比", f"{profile.sales_growth:+.1%}" if pd.notna(profile.sales_growth) else "样本不足")
+        meta3.metric("近12个月净流入率", f"{profile.net_flow_rate_12m:.1%}" if pd.notna(profile.net_flow_rate_12m) else "样本不足")
+        meta4.metric("最新期末保有", money(profile.latest_aum))
+
+        radar_col, category_col = st.columns([0.95, 1.25])
+        with radar_col:
+            st.markdown("#### 经营特征雷达")
+            radar = pd.DataFrame({
+                "维度": ["规模贡献", "增长动能", "资金质量", "网点覆盖", "产品分散度", "经营稳定性"],
+                "得分": [
+                    profile.scale_score, profile.growth_score, profile.flow_quality_score,
+                    profile.coverage_score, profile.diversification_score, profile.stability_score,
+                ],
+            })
+            radar_fig = px.line_polar(radar, r="得分", theta="维度", line_close=True, range_r=[0, 100])
+            radar_fig.update_traces(fill="toself")
+            radar_fig.update_layout(height=360, margin=dict(t=20, l=25, r=25, b=20), showlegend=False)
+            st.plotly_chart(radar_fig, use_container_width=True)
+            st.caption("雷达是同组相对分位，不是绝对能力分；50 分附近约为同组中位。")
+
+        with category_col:
+            st.markdown("#### 分类标签")
+            tag_cards = [
+                ("规模贡献类", profile.scale_tags, False),
+                ("增长动能类", profile.growth_tags, False),
+                ("资金质量类", profile.flow_quality_tags, False),
+                ("风险预警类", profile.risk_tags, True),
+                ("网点覆盖类", profile.coverage_tags, False),
+                ("产品结构类", profile.portfolio_tags, False),
+            ]
+            for label, value, is_risk in tag_cards:
+                st.markdown(f"**{label}**", unsafe_allow_html=True)
+                st.markdown(profile_tag_html(value, risk=is_risk), unsafe_allow_html=True)
+                st.markdown("")
+
+        with st.expander("画像规则、数据依据与边界"):
+            st.write(
+                "- 规模贡献：累计销售额在同组的相对分位，以及销售贡献占比。"
+            )
+            st.write(
+                "- 增长动能：最近12个月销售额与此前12个月比较；不足完整可比窗口时标记样本不足。"
+            )
+            st.write(
+                "- 资金质量：最近12个月净流入额 / 最近12个月销售额；净流入为负会触发预警。"
+            )
+            st.write(
+                "- 风险预警：销售同比下降、净流出、赎回率偏高、销售波动偏高、产品类型集中。"
+            )
+            st.write(
+                "- 网点覆盖：已发生销售的分支机构路径数量；不是银行全部可触达网点数量。"
+            )
+            st.write(
+                "- 产品结构：按产品类型销售占比计算集中度；不能据此判断客户资产配置是否适当。"
+            )
+            st.write(
+                f"- 画像区间：{profile.tag_window_start} 至 {profile.tag_window_end}；样本 {int(profile.sample_rows):,} 行、{int(profile.sample_months)} 个月。"
+            )
+            st.warning(
+                "当前数据没有基金投资收益率或客户持有收益字段，因此这里的资金质量/留存标签不代表基金投资回报。"
+            )
+        with st.expander("查看同组画像全量清单 / 下载"):
+            st.dataframe(
+                display_performance_table(profiles.sort_values("sales_amount", ascending=False)),
+                use_container_width=True, hide_index=True,
+            )
+            st.download_button(
+                "下载画像清单 CSV", profiles.to_csv(index=False).encode("utf-8-sig"),
+                file_name=f"channel_profile_{profile_dimension}.csv", mime="text/csv",
+            )
 
 with tab_opportunity:
-    st.subheader("增长机会与经营短板")
-    st.warning(
-        "这里的机会分数是当前样本内部的相对排序，不是外部市场容量或可实现销售额预测。"
-        "产品准入、适当性、银行战略、客户需求和资源成本仍需人工核实。"
+    st.subheader("增长机会排序")
+    st.markdown(
+        '<div class="section-note">优先发现“当前基础相对薄弱，但近期增长和资金质量有支撑”的可核查对象。评分用于排序，不直接等于真实市场潜力。</div>',
+        unsafe_allow_html=True,
     )
-    opp_dimension_label = st.selectbox("比较对象", ["总行", "省份", "产品类型", "产品"])
-    opp_dimension = {"总行": "bank", "省份": "province", "产品类型": "product_type", "产品": "product"}[opp_dimension_label]
+    st.warning(
+        "当前评分只使用已上传经营数据。低销售额或少网点只是差距线索；只有核实银行准入、可售网点、客户需求和资源成本后，才能转化为真实机会。"
+    )
+    opp_dimension_label = st.selectbox(
+        "比较对象", ["总行", "省份", "产品类型", "产品"], key="opportunity_dimension"
+    )
+    opp_dimension = {
+        "总行": "bank", "省份": "province", "产品类型": "product_type", "产品": "product"
+    }[opp_dimension_label]
     opps = opportunity_table(df, opp_dimension)
     if not opps.empty:
+        score_cols = st.columns(4)
+        score_cols[0].metric("比较对象数量", f"{len(opps):,}")
+        score_cols[1].metric("优先核查", f"{int((opps.priority == '优先核查').sum()):,}")
+        score_cols[2].metric("备选", f"{int((opps.priority == '备选').sum()):,}")
+        score_cols[3].metric("最高内部相对分", f"{opps.opportunity_score.max():.1f}")
+
+        st.markdown("#### 评分构成")
+        weight_cols = st.columns(4)
+        weight_cols[0].metric("规模差距", "25%")
+        weight_cols[1].metric("增长动能", "30%")
+        weight_cols[2].metric("净流入质量", "30%")
+        weight_cols[3].metric("覆盖差距", "15%")
+        st.caption(
+            "总分 = 规模差距分 × 25% + 增长动能分 × 30% + 净流入质量分 × 30% + 覆盖差距分 × 15%。"
+            "各分项为同组 0–100 分位数；规模越小、覆盖越少，差距分越高；增长和净流入越好，质量分越高。"
+        )
+
         top = opps.head(15).sort_values("opportunity_score")
         opp_fig = px.bar(
             top, x="opportunity_score", y=opp_dimension, orientation="h",
             color="priority", text="opportunity_score",
-            labels={"opportunity_score": "内部相对机会分", opp_dimension: opp_dimension_label, "priority": "优先级"},
+            labels={"opportunity_score": "内部相对机会分", opp_dimension: opp_dimension_label, "priority": "核查优先级"},
         )
         opp_fig.update_traces(textposition="outside", cliponaxis=False)
         opp_fig.update_layout(
-            height=max(330, 38 * len(top)), margin=dict(t=10, l=10, r=60, b=10),
+            height=max(330, 38 * len(top)), margin=dict(t=10, l=10, r=65, b=10),
             paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
         )
         st.plotly_chart(opp_fig, use_container_width=True)
-        st.dataframe(opps, use_container_width=True, hide_index=True)
-        st.download_button(
-            "下载机会清单 CSV", opps.to_csv(index=False).encode("utf-8-sig"),
-            file_name="growth_opportunities.csv", mime="text/csv",
-        )
+
+        st.markdown("#### 单项机会拆解")
+        choices = opps[opp_dimension].astype(str).tolist()
+        selected_opp_name = st.selectbox("选择对象查看评分依据", choices, key="opportunity_entity")
+        selected_opp = opps[opps[opp_dimension].astype(str) == selected_opp_name].iloc[0]
+        component_defs = [
+            ("规模差距", "scale_gap_score", 0.25),
+            ("增长动能", "momentum_score", 0.30),
+            ("净流入质量", "flow_quality_score", 0.30),
+            ("覆盖差距", "coverage_gap_score", 0.15),
+        ]
+        component_view = pd.DataFrame([
+            {"评分因子": label, "分项得分": float(selected_opp[col]), "权重": weight,
+             "加权贡献": float(selected_opp[col]) * weight}
+            for label, col, weight in component_defs
+        ])
+        detail_left, detail_right = st.columns([1, 1.2])
+        with detail_left:
+            st.metric("内部相对机会分", f"{selected_opp.opportunity_score:.1f} / 100")
+            st.metric("建议核查级别", selected_opp.priority)
+            st.write(selected_opp.interpretation)
+        with detail_right:
+            part_fig = px.bar(
+                component_view, x="分项得分", y="评分因子", orientation="h",
+                text="分项得分", range_x=[0, 100],
+                labels={"分项得分": "同组分位得分", "评分因子": ""},
+            )
+            part_fig.update_layout(height=260, margin=dict(t=10, l=10, r=25, b=10))
+            st.plotly_chart(part_fig, use_container_width=True)
+            st.dataframe(component_view, use_container_width=True, hide_index=True)
+
+        with st.expander("查看全量机会清单 / 下载"):
+            view_cols = [
+                opp_dimension, "opportunity_score", "priority", "scale_gap_score",
+                "momentum_score", "flow_quality_score", "coverage_gap_score",
+                "sales_amount", "net_flow", "latest_aum", "branches",
+                "growth_data_status", "interpretation", "hard_gate_status",
+            ]
+            st.dataframe(opps[view_cols], use_container_width=True, hide_index=True)
+            st.download_button(
+                "下载机会清单 CSV", opps.to_csv(index=False).encode("utf-8-sig"),
+                file_name="growth_opportunities.csv", mime="text/csv",
+            )
 
 with tab_strategy:
-    st.subheader("未来 2—3 年经营情景")
+    st.subheader("外部环境驱动的战略情景")
     st.markdown(
-        '<div class="section-note">基于当前筛选数据最近 12 个月的销售与净流入基数，调整情景假设观察可能路径；这不是统计预测。</div>',
+        '<div class="section-note">把历史经营基数、前置机会清单与已核验的市场/宏观/政策变化放在同一推演中，形成三种可比较路径。</div>',
         unsafe_allow_html=True,
     )
-    years = st.slider("推演年数", 2, 3, 3)
-    a, b, c = st.columns(3)
-    with a:
-        cautious = st.slider("谨慎情景净流入年变化率", -0.30, 0.10, 0.00, 0.01)
-    with b:
-        base = st.slider("基准情景净流入年变化率", -0.10, 0.20, 0.05, 0.01)
-    with c:
-        optimistic = st.slider("乐观情景净流入年变化率", 0.00, 0.35, 0.12, 0.01)
-    scenarios = {"谨慎": (cautious, -0.02), "基准": (base, 0.04), "乐观": (optimistic, 0.09)}
-    projection = scenario_projection(df, years=years, assumptions=scenarios)
+    st.markdown("#### 第一步｜录入外部环境信号")
+    st.write(
+        "可上传情报 CSV / Excel，或直接在下表新增行。每条信号应记录发布日期、影响产品范围、来源链接和核验状态；"
+        "只有标记为“已核验”的记录才会进入情景计算。"
+    )
+    signal_upload = st.file_uploader(
+        "导入外部市场 / 政策 / 宏观信号", type=["csv", "xlsx"], key="external_signal_upload"
+    )
+    try:
+        signal_data = load_signal_file(signal_upload)
+    except Exception as exc:
+        st.error(f"外部信号文件读取失败：{exc}")
+        signal_data = SIGNAL_TEMPLATE.copy()
+
+    product_types = ["全部产品", *sorted(df["product_type"].dropna().astype(str).unique().tolist())]
+    signal_config = {
+        "publish_date": st.column_config.DateColumn("发布日期", format="YYYY-MM-DD"),
+        "signal_category": st.column_config.SelectboxColumn(
+            "信号类别", options=["政策监管", "宏观经济", "权益市场", "债券利率", "银行经营", "客户需求", "竞争格局"]
+        ),
+        "signal_summary": st.column_config.TextColumn("变化摘要"),
+        "product_type_scope": st.column_config.SelectboxColumn("影响产品类型", options=product_types),
+        "source_url": st.column_config.TextColumn("来源链接"),
+        "verification_status": st.column_config.SelectboxColumn(
+            "核验状态", options=["待核验", "已核验"], default="待核验"
+        ),
+    }
+    for col in [c for c in SIGNAL_COLUMNS if c.endswith("_pp")]:
+        signal_config[col] = st.column_config.NumberColumn(col, help="请输入对年增长率的影响，单位为百分点；正数为上调，负数为下调。", format="%.2f")
+    edited_signals = st.data_editor(
+        signal_data, column_config=signal_config, num_rows="dynamic",
+        use_container_width=True, hide_index=True, key="external_signal_editor",
+    )
+    signal_template_bytes = SIGNAL_TEMPLATE.to_csv(index=False).encode("utf-8-sig")
+    st.download_button(
+        "下载外部环境信号模板 CSV", signal_template_bytes,
+        file_name="external_environment_signals_template.csv", mime="text/csv",
+    )
+    external_adjustments, verified_signals = calculate_external_adjustments(edited_signals, df)
+    verified_count = len(verified_signals)
+    pending_count = int(
+        edited_signals.get("signal_summary", pd.Series(dtype=str)).fillna("").astype(str).str.strip().ne("").sum()
+    ) - verified_count
+    if verified_count:
+        st.success(f"已将 {verified_count} 条核验通过的外部信号纳入情景；另有 {max(pending_count, 0)} 条待核验信号不参与计算。")
+        with st.expander("查看已纳入情景的外部信号"):
+            st.dataframe(verified_signals, use_container_width=True, hide_index=True)
+    else:
+        st.warning(
+            "尚无已核验的外部环境信号。本次推演将只使用历史经营基数和手动设定增长假设，不代表最新市场或政策研判。"
+        )
+
+    st.markdown("#### 第二步｜确定经营基数与情景假设")
+    years = st.slider("推演年数", 2, 3, 3, key="strategy_years")
+    base_columns = st.columns(3)
+    with base_columns[0]:
+        cautious_net = st.slider("谨慎｜净流入年变化率", -0.30, 0.10, -0.02, 0.01, key="cautious_net")
+        cautious_sales = st.slider("谨慎｜销售年变化率", -0.30, 0.10, -0.02, 0.01, key="cautious_sales")
+    with base_columns[1]:
+        base_net = st.slider("基准｜净流入年变化率", -0.10, 0.20, 0.05, 0.01, key="base_net")
+        base_sales = st.slider("基准｜销售年变化率", -0.10, 0.20, 0.04, 0.01, key="base_sales")
+    with base_columns[2]:
+        optimistic_net = st.slider("乐观｜净流入年变化率", 0.00, 0.35, 0.12, 0.01, key="optimistic_net")
+        optimistic_sales = st.slider("乐观｜销售年变化率", 0.00, 0.35, 0.09, 0.01, key="optimistic_sales")
+
+    assumptions = {
+        "谨慎": (cautious_net, cautious_sales),
+        "基准": (base_net, base_sales),
+        "乐观": (optimistic_net, optimistic_sales),
+    }
+    projection = scenario_projection(
+        df, years=years, assumptions=assumptions, external_adjustments=external_adjustments
+    )
     if not projection.empty:
+        effective = projection[projection.year == 1].copy()
+        summary_cols = st.columns(3)
+        for col, scenario in zip(summary_cols, ["谨慎", "基准", "乐观"]):
+            row = effective[effective.scenario == scenario].iloc[0]
+            col.metric(
+                f"{scenario}｜纳入外部因素后的净流入变化率",
+                f"{row.effective_net_growth:+.1%}",
+                delta=f"外部调整 {row.external_net_impact:+.1%}",
+            )
         proj_fig = px.line(
             projection, x="year", y="projected_net_flow", color="scenario", markers=True,
             labels={"year": "未来年份", "projected_net_flow": "推演净流入", "scenario": "情景"},
         )
         proj_fig.update_layout(height=340, margin=dict(t=10, l=10, r=10, b=10))
         st.plotly_chart(proj_fig, use_container_width=True)
-        st.dataframe(projection, use_container_width=True, hide_index=True)
-    st.info("请同时记录关键假设、领先指标、风险阈值和情景切换条件，不要把市场涨跌贡献误认为渠道销售贡献。")
+        sales_fig = px.line(
+            projection, x="year", y="projected_sales", color="scenario", markers=True,
+            labels={"year": "未来年份", "projected_sales": "推演销售额", "scenario": "情景"},
+        )
+        sales_fig.update_layout(height=300, margin=dict(t=10, l=10, r=10, b=10))
+        st.plotly_chart(sales_fig, use_container_width=True)
+        with st.expander("查看逐年推演结果及增长率拆解"):
+            st.dataframe(projection, use_container_width=True, hide_index=True)
+
+    st.markdown("#### 第三步｜回接经营机会与资源方向")
+    strategy_dimension_label = st.selectbox(
+        "机会观察维度", ["总行", "省份", "产品类型", "产品"], key="strategy_opportunity_dimension"
+    )
+    strategy_dimension = {
+        "总行": "bank", "省份": "province", "产品类型": "product_type", "产品": "product"
+    }[strategy_dimension_label]
+    strategy_opps = opportunity_table(df, strategy_dimension)
+    if not strategy_opps.empty:
+        focus = strategy_opps.head(5).copy()
+        st.markdown("**当前历史数据下优先核查的机会对象**")
+        st.dataframe(
+            focus[[
+                strategy_dimension, "opportunity_score", "priority",
+                "momentum_score", "flow_quality_score", "interpretation",
+            ]],
+            use_container_width=True, hide_index=True,
+        )
+    st.markdown(
+        """
+        **情景讨论框架**
+        - 谨慎情景：优先守住存量保有与净流入质量；先核实净流出、赎回压力和销售下滑对象，控制新增资源承诺。
+        - 基准情景：围绕机会评分较高且增长、资金质量有支撑的总行/省份/产品类型做小范围试点，按月复核转化和净流入。
+        - 乐观情景：在准入、适当性、可售网点和合规条件通过后，扩大已验证的高潜力组合；不因情景乐观而跳过硬门槛。
+        """
+    )
+    st.caption(
+        "外部影响以用户录入的百分点调整进入增长率，按最近12个月对应产品类型销售占比加权；"
+        "这是策略假设而非因果估计或统计预测。请定期核验来源、发布日期、有效期和实际传导。"
+    )
+    st.markdown(
+        "**可用外部信息源：** "
+        "[中国证监会](https://www.csrc.gov.cn/) · "
+        "[中国人民银行](https://www.pbc.gov.cn/) · "
+        "[国家统计局](https://www.stats.gov.cn/) · "
+        "[中债收益率曲线](https://yield.chinabond.com.cn/)"
+    )
 
 with tab_quality:
-    st.subheader("数据质量与组织关系检查")
+    st.subheader("数据质量与口径检查")
     quality_1, quality_2, quality_3, quality_4 = st.columns(4)
     quality_1.metric("数据行数", f"{len(df):,}")
     quality_2.metric("总行数量", f"{df['bank'].nunique():,}")
@@ -523,21 +825,20 @@ with tab_quality:
     ) if not branch_name_paths.empty else 0
 
     if duplicate_count:
-        st.warning(
-            f"发现 {duplicate_count:,} 行在日期、总行、省份、分支行、产品组合上重复。"
-            "请确认它们是需要汇总的交易明细，还是重复导入记录。"
-        )
+        st.warning(f"发现 {duplicate_count:,} 行在日期、总行、省份、分支行、产品组合上重复，请确认是否重复导入。")
     else:
         st.success("未发现相同日期、总行、省份、分支行、产品组合的重复记录。")
     if reused_branch_names:
         st.info(
             f"发现 {reused_branch_names} 个分支行名称对应多个总行/省份路径。"
-            "组织树已按完整路径分别展示，不会仅凭分支行名称合并。"
+            "组织分析已按完整路径分别展示，不会仅凭分支行名称合并。"
         )
 
     st.markdown("#### 字段完整性")
-    required_fields = ["date", "bank", "province", "branch", "product", "product_type",
-                       "sales_amount", "redemption_amount", "net_flow", "end_aum"]
+    required_fields = [
+        "date", "bank", "province", "branch", "product", "product_type",
+        "sales_amount", "redemption_amount", "net_flow", "end_aum",
+    ]
     completeness = pd.DataFrame({
         "字段": required_fields,
         "非空记录数": [int(df[col].notna().sum()) if col in df.columns else 0 for col in required_fields],
@@ -547,13 +848,17 @@ with tab_quality:
     st.dataframe(completeness, use_container_width=True, hide_index=True)
 
     st.markdown("#### 当前数据口径")
-    st.write(
-        "- 组织层级按“总行 → 省份 → 分支行”构建；如果源数据有机构编码，建议后续接入 bank_id / branch_id。"
-    )
+    st.write("- 历史分析、画像、机会和战略情景共用同一统计期间与总行筛选。")
+    st.write("- 组织层级按总行 → 省份 → 分支行构建；有机构编码时建议同时提供 bank_id / branch_id。")
     st.write("- 期末保有按每条组织路径 × 产品的最新一期记录汇总，不能把月末存量快照逐月累加。")
     st.write("- 如果上传的是交易流水而非月度汇总，销售与赎回可汇总，但期末保有必须先转换为期末快照口径。")
     st.write("- 当前版本没有自动识别机构更名、撤并、跨区域调整；历史组织归属需要时态机构维表支持。")
-    st.caption("安全提示：请只上传虚构数据或经公司批准、充分脱敏的数据。不要将客户个人信息、银行未公开资料或内部销售数据上传至未经批准的云环境。")
+    st.caption(
+        "安全提示：请只上传虚构数据或经公司批准、充分脱敏的数据。不要将客户个人信息、银行未公开资料或内部销售数据上传至未经批准的云环境。"
+    )
 
 st.divider()
-st.caption("银行渠道战略经营工作台 · MVP | 数据分析用于辅助经营讨论，资源配置及对外经营决策须由授权人员审核。")
+st.caption(
+    "银行渠道战略经营工作台 · 决策支持原型 | 分析事实、假设和建议分层展示；"
+    "外部信号需核验来源与时点，经营资源和对外销售决策须由授权人员审核。"
+)
