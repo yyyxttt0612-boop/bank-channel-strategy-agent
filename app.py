@@ -72,7 +72,7 @@ st.markdown(
 )
 
 SIGNAL_COLUMNS = [
-    "publish_date", "signal_category", "signal_summary", "product_type_scope",
+    "publish_date", "effective_date", "signal_category", "signal_summary", "product_type_scope",
     "source_url", "verification_status",
     "cautious_net_impact_pp", "base_net_impact_pp", "optimistic_net_impact_pp",
     "cautious_sales_impact_pp", "base_sales_impact_pp", "optimistic_sales_impact_pp",
@@ -200,14 +200,21 @@ def profile_tag_html(value: str, risk: bool = False) -> str:
 
 def load_signal_file(uploaded) -> pd.DataFrame:
     if uploaded is None:
-        return SIGNAL_TEMPLATE.copy()
-    source = pd.read_csv(uploaded) if uploaded.name.lower().endswith(".csv") else pd.read_excel(uploaded)
+        try:
+            source = pd.read_csv("data/external_environment_watchlist.csv")
+        except Exception:
+            return SIGNAL_TEMPLATE.copy()
+    else:
+        source = pd.read_csv(uploaded) if uploaded.name.lower().endswith(".csv") else pd.read_excel(uploaded)
     missing = [c for c in SIGNAL_COLUMNS if c not in source.columns]
     for col in missing:
-        source[col] = pd.NA if col == "publish_date" else (
+        source[col] = pd.NA if col in ("publish_date", "effective_date") else (
             0.0 if col.endswith("_pp") else ""
         )
-    return source[SIGNAL_COLUMNS].copy()
+    source = source[SIGNAL_COLUMNS].copy()
+    for date_col in ["publish_date", "effective_date"]:
+        source[date_col] = pd.to_datetime(source[date_col], errors="coerce").dt.date
+    return source
 
 
 def calculate_external_adjustments(signals: pd.DataFrame, data: pd.DataFrame) -> tuple[dict, pd.DataFrame]:
@@ -222,7 +229,7 @@ def calculate_external_adjustments(signals: pd.DataFrame, data: pd.DataFrame) ->
     signals["verification_status"] = signals["verification_status"].fillna("待核验").astype(str)
     valid = signals[
         signals["signal_summary"].ne("")
-        & signals["verification_status"].eq("已核验")
+        & signals["verification_status"].eq("已核验并量化")
     ].copy()
     if valid.empty:
         return {name: tuple(values) for name, values in impact.items()}, valid
@@ -233,7 +240,8 @@ def calculate_external_adjustments(signals: pd.DataFrame, data: pd.DataFrame) ->
     mix = recent.groupby("product_type")["sales_amount"].sum()
     total = float(mix.sum())
     for _, row in valid.iterrows():
-        scope = str(row.get("product_type_scope", "全部产品") or "全部产品")
+        scope_value = row.get("product_type_scope", "全部产品")
+        scope = "全部产品" if pd.isna(scope_value) or not str(scope_value).strip() else str(scope_value).strip()
         exposure = 1.0 if scope in ("全部产品", "全部", "所有") else (
             float(mix.get(scope, 0.0)) / total if total > 0 else 0.0
         )
@@ -676,7 +684,7 @@ with tab_strategy:
     st.markdown("#### 第一步｜录入外部环境信号")
     st.write(
         "可上传情报 CSV / Excel，或直接在下表新增行。每条信号应记录发布日期、影响产品范围、来源链接和核验状态；"
-        "只有标记为“已核验”的记录才会进入情景计算。"
+        "只有来源、适用范围和量化影响均完成核验，并标记为“已核验并量化”的记录才会进入情景计算。"
     )
     signal_upload = st.file_uploader(
         "导入外部市场 / 政策 / 宏观信号", type=["csv", "xlsx"], key="external_signal_upload"
@@ -687,9 +695,16 @@ with tab_strategy:
         st.error(f"外部信号文件读取失败：{exc}")
         signal_data = SIGNAL_TEMPLATE.copy()
 
-    product_types = ["全部产品", *sorted(df["product_type"].dropna().astype(str).unique().tolist())]
+    current_scopes = (
+        signal_data["product_type_scope"].dropna().astype(str).tolist()
+        if "product_type_scope" in signal_data else []
+    )
+    product_types = list(dict.fromkeys(
+        ["全部产品", *sorted(df["product_type"].dropna().astype(str).unique().tolist()), *current_scopes]
+    ))
     signal_config = {
         "publish_date": st.column_config.DateColumn("发布日期", format="YYYY-MM-DD"),
+        "effective_date": st.column_config.DateColumn("生效 / 观察日期", format="YYYY-MM-DD"),
         "signal_category": st.column_config.SelectboxColumn(
             "信号类别", options=["政策监管", "宏观经济", "权益市场", "债券利率", "银行经营", "客户需求", "竞争格局"]
         ),
@@ -697,7 +712,9 @@ with tab_strategy:
         "product_type_scope": st.column_config.SelectboxColumn("影响产品类型", options=product_types),
         "source_url": st.column_config.TextColumn("来源链接"),
         "verification_status": st.column_config.SelectboxColumn(
-            "核验状态", options=["待核验", "已核验"], default="待核验"
+            "核验状态",
+            options=["待核验", "来源已核验，影响待量化", "已核验并量化"],
+            default="待核验",
         ),
     }
     for col in [c for c in SIGNAL_COLUMNS if c.endswith("_pp")]:
@@ -717,13 +734,22 @@ with tab_strategy:
         edited_signals.get("signal_summary", pd.Series(dtype=str)).fillna("").astype(str).str.strip().ne("").sum()
     ) - verified_count
     if verified_count:
-        st.success(f"已将 {verified_count} 条核验通过的外部信号纳入情景；另有 {max(pending_count, 0)} 条待核验信号不参与计算。")
+        st.success(f"已将 {verified_count} 条已核验并量化的外部信号纳入情景；另有 {max(pending_count, 0)} 条信号未参与计算。")
         with st.expander("查看已纳入情景的外部信号"):
             st.dataframe(verified_signals, use_container_width=True, hide_index=True)
     else:
-        st.warning(
-            "尚无已核验的外部环境信号。本次推演将只使用历史经营基数和手动设定增长假设，不代表最新市场或政策研判。"
+        watch_count = int(
+            edited_signals.get("signal_summary", pd.Series(dtype=str)).fillna("").astype(str).str.strip().ne("").sum()
         )
+        if watch_count:
+            st.warning(
+                f"当前观察清单有 {watch_count} 条外部信号，但尚无完成影响量化的记录。"
+                "它们只作为事实线索展示，暂不调整增长率；完成影响评估后再标记为“已核验并量化”。"
+            )
+        else:
+            st.warning(
+                "尚无外部环境信号。本次推演只使用历史经营基数和手动增长假设，不代表最新市场或政策研判。"
+            )
 
     st.markdown("#### 第二步｜确定经营基数与情景假设")
     years = st.slider("推演年数", 2, 3, 3, key="strategy_years")

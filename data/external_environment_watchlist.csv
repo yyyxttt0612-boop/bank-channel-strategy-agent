@@ -1,0 +1,3 @@
+publish_date,effective_date,signal_category,signal_summary,product_type_scope,source_url,verification_status,cautious_net_impact_pp,base_net_impact_pp,optimistic_net_impact_pp,cautious_sales_impact_pp,base_sales_impact_pp,optimistic_sales_impact_pp
+2025-12-31,2026-01-01,政策监管,证监会发布《公开募集证券投资基金销售费用管理规定》：调整认申购费和销售服务费水平；明确赎回费安排；对持有超过一年的非货币基金份额不再收取销售服务费，并设置客户维护费支付比例上限。,全部产品,https://www.csrc.gov.cn/csrc/c100028/c7606047/content.shtml,来源已核验，影响待量化,,,,,
+2026-12-08,2026-12-08,债券利率,中债国债收益率曲线（观察日2026-12-08）：1年1.1488%；10年1.5461%（较上年同期下降30.38BP）；30年2.0214%。此为市场观察值，不直接推导基金销售影响。,固收,https://yield.chinabond.com.cn/cbweb-cbrc-web/cbrc/showCbrc,来源已核验，影响待量化,,,,,
