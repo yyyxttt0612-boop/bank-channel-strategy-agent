@@ -593,6 +593,107 @@ def grouped_performance(df: pd.DataFrame, dimension: str) -> pd.DataFrame:
     return out.sort_values("sales_amount", ascending=False).reset_index(drop=True)
 
 
+def product_quality_opportunities(
+    df: pd.DataFrame,
+    low_share_threshold: float = 0.15,
+    net_flow_uplift_threshold: float = 0.05,
+    min_active_months: int = 3,
+) -> pd.DataFrame:
+    """Find low-sales-share product types with meaningfully stronger net-flow rates."""
+    if df.empty or "product_type" not in df.columns:
+        return pd.DataFrame()
+    grouped = df.groupby("product_type", as_index=False, dropna=False).agg(
+        sales_amount=("sales_amount", "sum"),
+        net_flow=("net_flow", "sum"),
+        active_months=("month", "nunique"),
+    )
+    total_sales = float(grouped["sales_amount"].sum())
+    overall_rate = _safe_div(float(grouped["net_flow"].sum()), total_sales)
+    grouped["sales_share"] = grouped["sales_amount"] / total_sales if total_sales > 0 else 0.0
+    grouped["net_flow_rate"] = grouped.apply(
+        lambda row: _safe_div(float(row.net_flow), float(row.sales_amount)), axis=1
+    )
+    grouped["net_flow_rate_uplift"] = grouped["net_flow_rate"] - overall_rate
+    grouped["overall_net_flow_rate"] = overall_rate
+    candidates = grouped[
+        (grouped["sales_amount"] > 0)
+        & (grouped["sales_share"] <= low_share_threshold)
+        & (grouped["net_flow_rate_uplift"] >= net_flow_uplift_threshold)
+        & (grouped["active_months"] >= min_active_months)
+    ].copy()
+    candidates["screening_rule"] = (
+        f"销售占比不高于{low_share_threshold:.0%}、净流入率高于整体至少"
+        f"{net_flow_uplift_threshold:.0%}、有效观察至少{min_active_months}个月"
+    )
+    candidates["interpretation_boundary"] = (
+        "这是已发生销售与净流入的质量线索，不等于市场需求、产品适配或可实现增长空间；"
+        "需继续核验准入、可售网点、客户风险偏好和资源成本。"
+    )
+    return candidates.sort_values(
+        ["net_flow_rate_uplift", "sales_amount"], ascending=[False, False]
+    ).reset_index(drop=True)
+
+
+def channel_roi_by_bank(
+    roi_df: pd.DataFrame,
+    start_date: pd.Timestamp | str | None = None,
+    end_date: pd.Timestamp | str | None = None,
+) -> pd.DataFrame:
+    """Aggregate a validated, uniquely identified channel contribution ledger to bank level."""
+    if roi_df.empty or "bank" not in roi_df.columns:
+        return pd.DataFrame()
+    active = roi_df.copy()
+    if "period" not in active.columns:
+        if "period_end" not in active.columns:
+            return pd.DataFrame()
+        active["period"] = pd.to_datetime(active["period_end"], errors="coerce").dt.to_period("M").dt.to_timestamp()
+    if start_date is not None:
+        start = pd.Timestamp(start_date).to_period("M").to_timestamp()
+        active = active[active["period"] >= start]
+    if end_date is not None:
+        end = pd.Timestamp(end_date).to_period("M").to_timestamp()
+        active = active[active["period"] <= end]
+    if active.empty:
+        return pd.DataFrame()
+
+    income_column = "fund_channel_management_fee_income"
+    cost_columns = [
+        "distribution_commission_cost", "channel_cost", "activity_cost",
+        "sales_cost", "staff_cost",
+    ]
+    required = [income_column, *cost_columns]
+    if any(column not in active.columns for column in required):
+        return pd.DataFrame()
+
+    grouped = active.groupby("bank", as_index=False, dropna=False).agg(
+        attributed_management_fee_income=(income_column, "sum"),
+        distribution_commission_cost=("distribution_commission_cost", "sum"),
+        channel_cost=("channel_cost", "sum"),
+        activity_cost=("activity_cost", "sum"),
+        sales_cost=("sales_cost", "sum"),
+        staff_cost=("staff_cost", "sum"),
+        cost_record_count=("cost_record_id", "nunique"),
+    )
+    grouped["total_cost"] = grouped[cost_columns].sum(axis=1)
+    grouped["net_contribution"] = (
+        grouped["attributed_management_fee_income"] - grouped["total_cost"]
+    )
+    grouped["channel_roi"] = np.where(
+        grouped["total_cost"] > 0,
+        grouped["net_contribution"] / grouped["total_cost"],
+        np.nan,
+    )
+    grouped["period_start"] = active["period"].min()
+    grouped["period_end"] = active["period"].max()
+    grouped["roi_interpretation_boundary"] = (
+        "基金公司渠道归因管理费收入减渠道成本后的净贡献 / 总成本；"
+        "不是合作银行中收，也不包含未归因收入或未计量成本。"
+    )
+    return grouped.sort_values(
+        ["channel_roi", "net_contribution"], ascending=[False, False], na_position="last"
+    ).reset_index(drop=True)
+
+
 def customer_segment_performance(df: pd.DataFrame, dimension: str = "customer_segment") -> pd.DataFrame:
     """Aggregate segment sales and the latest de-duplicated customer snapshot when present."""
     _check_dimension(dimension)
