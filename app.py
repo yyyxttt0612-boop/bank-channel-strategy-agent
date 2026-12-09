@@ -1512,9 +1512,11 @@ with tab_product:
             "组合净流入率": lambda value: f"{value:.1%}" if pd.notna(value) else "样本不足",
         }).bar(
             subset=["本行销售占比"], color=COLOR_SCALE, vmin=0, vmax=1,
+            align="left", height=25, props=f"background-color: {COLOR_PALE};",
         ).bar(
             subset=["组合净流入率"],
             color=[COLOR_WARNING, COLOR_QUALITY], vmin=-1, vmax=1,
+            align="zero", height=25, props=f"background-color: {COLOR_PALE};",
         )
         compact_dataframe(fit_default, use_container_width=True, hide_index=True)
         with st.expander("展开组合明细的其他经营字段与建议动作"):
@@ -2131,6 +2133,7 @@ with tab_opportunity:
             }).bar(
                 subset=["近12个月净流入率"],
                 color=[COLOR_WARNING, COLOR_QUALITY], vmin=-1, vmax=1,
+                align="zero", height=25, props=f"background-color: {COLOR_PALE};",
             )
             compact_dataframe(compact_styler, use_container_width=True, hide_index=True)
             with st.expander("展开其他评分因子与经营依据"):
