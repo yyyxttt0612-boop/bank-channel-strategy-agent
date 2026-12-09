@@ -1,0 +1,2 @@
+as_of_date,effective_start_date,effective_end_date,bank,bank_id,product,product_id,product_type,admission_status,shelf_status,total_quota,used_quota,remaining_quota,distribution_fee_rate,risk_level,eligible_customer_segment,eligible_branch_count,available_branch_count,source_system,source_updated_at
+2026-01-31,2026-01-01,,示例银行A,BANK_A,示例纯债B,PROD_B,固收,已准入,在售,100000000,35000000,65000000,0.0030,R2,稳健配置客户,80,42,银行代销准入台账,2026-02-05
