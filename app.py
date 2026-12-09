@@ -710,6 +710,13 @@ with tab_profile:
         )
         meta[3].metric("最新期末保有", money(profile.latest_aum))
 
+        st.markdown("#### 当前画像结论")
+        st.write(profile.historical_tags)
+        st.caption(
+            f"画像对象：{selected_profile}；样本期间：{profile.tag_window_start} 至 {profile.tag_window_end}；"
+            f"覆盖 {int(profile.sample_months)} 个月、{int(profile.sample_rows):,} 条记录。"
+        )
+
         if profile_dimension in {
             "customer_segment", "customer_age_band", "customer_asset_band",
             "risk_tolerance", "customer_source",
@@ -844,13 +851,43 @@ with tab_opportunity:
     opps = opportunity_table(df, opp_dimension)
     levers = opportunity_levers(df, opp_dimension)
     if not opps.empty:
+        st.markdown("#### 先看优先核查对象与建议动作")
+        priority_focus = opps.head(5).copy()
+        focus_rows = []
+        for _, focus_row in priority_focus.iterrows():
+            entity_name = str(focus_row[opp_dimension])
+            focus_levers = levers[levers[opp_dimension].astype(str) == entity_name].copy()
+            if focus_levers.empty:
+                lever_name, lever_action = "待补充策略依据", "先核实该对象的销售、净流入、可售范围和数据完整性"
+            else:
+                focus_levers["_priority_rank"] = focus_levers["建议优先级"].map(
+                    {"P1": 0, "P2": 1, "P3": 2}
+                ).fillna(3)
+                lead_lever = focus_levers.sort_values(
+                    ["_priority_rank", "发力方向"]
+                ).iloc[0]
+                lever_name = lead_lever["发力方向"]
+                lever_action = lead_lever["具体动作"]
+            focus_rows.append({
+                "经营对象": entity_name,
+                "核查优先级": focus_row["priority"],
+                "主要经营信号": focus_row["interpretation"],
+                "优先发力方向": lever_name,
+                "建议先做什么": lever_action,
+            })
+        st.dataframe(pd.DataFrame(focus_rows), use_container_width=True, hide_index=True)
+        st.caption(
+            "按当前样本内的相对评分排序，只用于确定先核查谁；建议动作结合对象自身信号排序。"
+            "这不是外部市场潜力排名，也不代表自动批准资源投入。"
+        )
+
         score_cols = st.columns(4)
         score_cols[0].metric("比较对象数量", f"{len(opps):,}")
         score_cols[1].metric("优先核查", f"{int((opps.priority == '优先核查').sum()):,}")
         score_cols[2].metric("备选", f"{int((opps.priority == '备选').sum()):,}")
         score_cols[3].metric("最高内部相对分", f"{opps.opportunity_score.max():.1f}")
 
-        st.markdown("#### 第一层｜判断哪些对象值得优先核查")
+        st.markdown("#### 排序依据｜内部相对评分拆解")
         weight_cols = st.columns(4)
         weight_cols[0].metric("规模差距", "25%")
         weight_cols[1].metric("增长动能", "30%")
@@ -874,7 +911,7 @@ with tab_opportunity:
         )
         st.plotly_chart(opp_fig, use_container_width=True)
 
-        st.markdown("#### 第二层｜把机会拆成具体发力方向")
+        st.markdown("#### 选定对象｜查看完整动作依据与团队跟进")
         choices = opps[opp_dimension].astype(str).tolist()
         selected_opp_name = st.selectbox(
             "选择总行 / 区域 / 产品对象", choices, key="opportunity_entity"
