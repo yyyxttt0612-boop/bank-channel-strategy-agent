@@ -1,0 +1,2 @@
+target_year,target_quarter,bank,bank_id,province,branch,branch_id,product,product_id,product_type,sales_target,net_flow_target,end_aum_target,bank_commission_income_target,bank_channel_fund_aum_target,budget_amount,active_branch_target,customer_coverage_target,target_version,approval_status,approved_by,approved_at
+2027,1,示例银行A,BANK_A,江苏,江苏分行,BRANCH_A1,示例纯债B,PROD_B,固收,30000000,10000000,150000000,80000,120000000,250000,12,6000,BUDGET_V1,草案,,, 
