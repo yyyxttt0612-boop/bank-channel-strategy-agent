@@ -1,0 +1,2 @@
+as_of_date,bank,bank_id,province,branch,branch_id,branch_status,available_for_sale,product_access_scope,customer_manager_count,monthly_active_flag,source_system,source_updated_at
+2026-12-01,示例银行A,BANK_A,江苏,南京分行,BRANCH_A1,正常,是,固收/权益/指数,12,是,示例机构主数据,2026-12-02
