@@ -1224,7 +1224,7 @@ with tab_overview:
     ]
     for decision in decision_specs:
         st.session_state.setdefault(
-            f"decision_choice_{decision['key']}", decision["options"][1]
+            f"decision_choice_{decision['key']}", "待会议确认"
         )
         st.session_state.setdefault(
             f"decision_owner_{decision['key']}", "渠道运营岗（待会议确认）"
@@ -1254,11 +1254,12 @@ with tab_overview:
             for decision in decision_specs:
                 st.markdown(f"**{decision['title']}**")
                 st.caption(f"当前依据：{decision['basis']}；建议：{decision['recommendation']}")
+                decision_options = ["待会议确认", *decision["options"]]
+                current_choice = st.session_state[f"decision_choice_{decision['key']}"]
                 st.selectbox(
-                    "会议结论", decision["options"],
-                    index=decision["options"].index(
-                        st.session_state[f"decision_choice_{decision['key']}"]
-                    ),
+                    "会议结论", decision_options,
+                    index=decision_options.index(current_choice)
+                    if current_choice in decision_options else 0,
                     key=f"decision_choice_{decision['key']}",
                 )
                 owner_col, due_col, status_col = st.columns([1.2, 1, 1])
