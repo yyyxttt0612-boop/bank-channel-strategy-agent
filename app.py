@@ -233,7 +233,7 @@ def profile_tag_html(value: str, risk: bool = False) -> str:
 
 
 def render_management_alerts(data: pd.DataFrame, topics: list[str], title: str = "经营预警与管理提示") -> None:
-    """Show only the management signals relevant to the current analytical window."""
+    """Show management signals as readable cards so long actions are never clipped in a narrow table."""
     attention = management_watchlist(data)
     if attention.empty:
         return
@@ -242,16 +242,14 @@ def render_management_alerts(data: pd.DataFrame, topics: list[str], title: str =
         st.caption("当前范围未触发本窗口的预设预警规则；未触发不代表没有潜在风险。")
         return
     st.markdown(f"#### {title}")
-    column_config = {
-        "当前信号": st.column_config.TextColumn("当前信号", width="medium"),
-        "管理动作": st.column_config.TextColumn("管理动作", width="large"),
-        "下期监控指标": st.column_config.TextColumn("下期监控指标", width="large"),
-        "判断依据": st.column_config.TextColumn("判断依据", width="large"),
-    }
-    st.dataframe(
-        relevant, use_container_width=True, hide_index=True,
-        column_config=column_config,
-    )
+    for _, item in relevant.iterrows():
+        with st.container(border=True):
+            st.markdown(f"**{item['优先级']}｜{item['关注事项']}**")
+            st.write(f"当前信号：{item['当前信号']}")
+            st.write(f"管理动作：{item['管理动作']}")
+            st.caption(
+                f"下期监控：{item['下期监控指标']}｜判断依据：{item['判断依据']}"
+            )
 
 def load_signal_file(uploaded) -> pd.DataFrame:
     if uploaded is None:
@@ -318,7 +316,11 @@ st.sidebar.markdown("### 日期口径")
 grain_label = st.sidebar.selectbox(
     "日期字段含义",
     ["自动识别", "月度汇总", "日度明细"],
-    help="月度汇总的日期是月份标签；日度明细按实际交易日期记录。自动识别可手动覆盖。",
+    help=(
+        "月度汇总的日期是月份标签；日度明细按实际交易日期记录。"
+        "自动识别无法仅凭月初日期证明当月已经结账：当前月会按保守口径剔除；"
+        "确认源文件是已结账的月度汇总时，请明确选择“月度汇总”。"
+    ),
 )
 grain_value = {
     "自动识别": "auto",
@@ -353,6 +355,13 @@ else:
 
 bank_list = sorted(df["bank"].dropna().astype(str).unique().tolist())
 selected_bank_global = st.sidebar.selectbox("总行范围", ["全部总行", *bank_list])
+# Reset nested organization selectors whenever the global date/bank scope changes.
+global_scope_signature = (str(date_range), selected_bank_global)
+if st.session_state.get("_global_scope_signature") != global_scope_signature:
+    st.session_state["history_org_bank"] = "全部总行"
+    st.session_state["history_org_province"] = "全部省份"
+    st.session_state["history_org_branch"] = None
+    st.session_state["_global_scope_signature"] = global_scope_signature
 if selected_bank_global != "全部总行":
     df = df[df["bank"].astype(str) == selected_bank_global].copy()
 if df.empty:
@@ -373,29 +382,38 @@ source_col, period_col, rows_col, cutoff_col = st.columns([1.8, 1.25, 0.8, 1.5])
 source_col.caption(f"当前数据：{data_source_label}")
 period_col.caption(f"分析期间：{df['month'].min():%Y-%m} 至 {df['month'].max():%Y-%m}")
 rows_col.caption(f"有效记录：{len(df):,} 行")
-if date_status["grain"] == "monthly":
+if date_status["excluded_month"] is not None:
+    progress = date_status["excluded_month_calendar_progress"]
+    progress_label = (
+        f"{date_status['excluded_month_calendar_days']}/"
+        f"{date_status['excluded_month_total_days']} 天"
+    )
     cutoff_col.caption(
-        f"日期口径：月度汇总｜截至 {date_status['latest_complete_month']:%Y-%m}"
+        f"数据截止 {date_status['data_cutoff']:%Y-%m-%d}｜"
+        f"{date_status['excluded_month']:%Y-%m} 日历进度 {progress_label}"
+        f"（{progress:.1%}）｜未完整月已剔除"
+    )
+elif date_status["grain"] == "monthly":
+    cutoff_col.caption(
+        f"日期口径：月度汇总｜最新完整月 {date_status['latest_complete_month']:%Y-%m}"
     )
 else:
-    excluded_label = (
-        f"｜剔除未完整月 {date_status['excluded_month']:%Y-%m}"
-        if date_status["excluded_month"] is not None else ""
-    )
     cutoff_col.caption(
-        f"日期口径：日度明细｜数据截止 {date_status['data_cutoff']:%Y-%m-%d}{excluded_label}"
+        f"日期口径：日度明细｜数据截止 {date_status['data_cutoff']:%Y-%m-%d}｜"
+        "最新月份已按完整月规则校验"
     )
 
 kpi = kpi_summary(df)
-k1, k2, k3, k4, k5, k6 = st.columns(6)
-k1.metric("累计销售额", money(kpi["sales"]))
-k2.metric("累计赎回额", money(kpi["redemption"]))
-k3.metric("累计净流入", money(kpi["net_flow"]))
-k4.metric("最新期末保有", money(kpi["aum"]))
-k5.metric("合作总行", f"{kpi['banks']:,} 家")
-k6.metric("活跃分支机构", f"{kpi['branches']:,} 家")
+metric_row_1 = st.columns(3)
+metric_row_1[0].metric("累计销售额", money(kpi["sales"]))
+metric_row_1[1].metric("累计赎回额", money(kpi["redemption"]))
+metric_row_1[2].metric("累计净流入", money(kpi["net_flow"]))
+metric_row_2 = st.columns(3)
+metric_row_2[0].metric("最新期末保有", money(kpi["aum"]))
+metric_row_2[1].metric("合作总行", f"{kpi['banks']:,} 家")
+metric_row_2[2].metric("活跃分支机构", f"{kpi['branches']:,} 家")
 
-st.markdown("## 本期经营结论")
+st.markdown("## 本期经营结论｜3 条判断 + 2 项待决策")
 st.caption(
     "先看本期最重要的经营判断和待决策事项。结论基于当前筛选范围和已提供字段；"
     "缺少银行内部数据、准入数据或费用归因时，不作越界推断。"
@@ -446,9 +464,16 @@ with summary_cols[0]:
             else:
                 st.caption("最新完整月缺少可比基数，暂不展示销售同比 / 环比结论。")
         if bridge["available"]:
+            st.write(
+                f"最新月保有桥接：期初 **{money(bridge['begin_aum'])}**"
+                f" + 净流入 **{money(bridge['net_flow'])}**"
+                f" + 投资损益 **{money(bridge['investment_pnl'])}**"
+                f" + 其他调整 **{money(bridge['other_aum_adjustments'])}**"
+                f" = 期末 **{money(bridge['observed_end_aum'])}**。"
+            )
             st.caption(
-                f"最新月保有勾稽差额：{money(bridge['difference'])}。"
-                "勾稽公式 = 期初保有 + 净流入 + 投资损益 + 其他调整。"
+                f"勾稽差额（实际 - 计算）：{money(bridge['difference'])}。"
+                "净流入是期间流量，期末保有是时点存量，两者不可互相替代。"
             )
         else:
             st.warning(
@@ -1128,7 +1153,7 @@ with tab_opportunity:
         score_cols[0].metric("比较对象数量", f"{len(opps):,}")
         score_cols[1].metric("优先核查", f"{int((opps.priority == '优先核查').sum()):,}")
         score_cols[2].metric("备选", f"{int((opps.priority == '备选').sum()):,}")
-        score_cols[3].metric("最高内部相对分", f"{opps.opportunity_score.max():.1f}")
+        score_cols[3].metric("最高组内相对分", f"{opps.opportunity_score.max():.0f}")
 
         st.markdown("#### 排序依据｜内部相对评分拆解")
         weight_cols = st.columns(4)
@@ -1138,7 +1163,9 @@ with tab_opportunity:
         weight_cols[3].metric("覆盖差距", "15%")
         st.caption(
             "总分 = 规模差距分 × 25% + 增长动能分 × 30% + 净流入质量分 × 30% + 覆盖差距分 × 15%。"
-            "各分项为当前同组 0–100 分位。增长或样本不足时使用中性分并标记数据状态。"
+            "各分项为当前同组 0–100 分位。分数取整数用于排序阅读；"
+            "只在当前筛选样本内有效，不可跨期直接比较，也不是市场容量或收入预测。"
+            "增长或样本不足时使用中性分并标记数据状态。"
         )
 
         top = opps.head(15).sort_values("opportunity_score").copy()
@@ -1696,22 +1723,33 @@ with tab_quality:
 
     duplicate_diagnostics = duplicate_key_diagnostics(df)
     key_columns = duplicate_diagnostics["key_columns"]
-    duplicate_count = duplicate_diagnostics["duplicate_rows"]
+    exact_duplicate_count = duplicate_diagnostics["exact_duplicate_rows"]
+    business_duplicate_count = duplicate_diagnostics["business_duplicate_rows"]
     branch_name_paths = df[["branch", "bank", "province"]].drop_duplicates()
     reused_branch_names = int(
         branch_name_paths.groupby("branch")[["bank", "province"]].nunique().max(axis=1).gt(1).sum()
     ) if not branch_name_paths.empty else 0
 
-    if duplicate_count:
+    if exact_duplicate_count:
         st.warning(
-            f"发现 {duplicate_diagnostics['duplicate_key_count']:,} 个疑似重复业务键，"
-            f"涉及 {duplicate_count:,} 行，其中重复多出的记录 {duplicate_diagnostics['excess_rows']:,} 行。"
-            "系统已将客群分类、年龄、资产层级、风险偏好和客户来源纳入业务键；"
-            "请结合数据粒度和交易流水号复核，不将疑似重复直接等同于重复导入。"
+            f"发现 {exact_duplicate_count:,} 行完全重复记录，"
+            f"其中重复多出的记录 {duplicate_diagnostics['exact_duplicate_excess_rows']:,} 行。"
+            "这是整行字段值完全相同的记录，建议回查来源文件和导入批次。"
         )
     else:
-        st.success("按当前业务键未发现疑似重复记录（已纳入可用的客群细分维度）。")
-    st.caption("当前校验业务键：" + " × ".join(key_columns))
+        st.success("未发现整行字段完全相同的重复记录。")
+    if business_duplicate_count > exact_duplicate_count:
+        st.info(
+            f"另有 {business_duplicate_count:,} 行命中相同自然业务键"
+            f"（{duplicate_diagnostics['duplicate_key_count']:,} 个键），"
+            "但整行字段并不完全相同。它可能是同日多笔交易、聚合粒度不足或真实重复，"
+            "当前只列为待复核候选，不直接判定为重复导入。"
+        )
+    st.caption("自然业务键候选字段：" + (" × ".join(key_columns) if key_columns else "无可用字段"))
+    st.caption(
+        f"整行重复行数：{exact_duplicate_count:,}｜"
+        f"自然键重复候选行数：{business_duplicate_count:,}"
+    )
     if date_status["grain"] == "daily" and "transaction_id" not in df.columns:
         st.info("当前为日度数据且未提供交易流水号；同一自然键下多笔真实交易可能被标记为疑似重复，建议补充稳定交易 ID。")
     if reused_branch_names:
