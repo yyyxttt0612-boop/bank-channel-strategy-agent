@@ -310,7 +310,13 @@ def display_performance_table(data: pd.DataFrame) -> pd.DataFrame:
         "product_hhi": "产品集中度HHI",
     }
     out = data.rename(columns=rename).copy()
-    for col in ["累计净流入率", "近12个月净流入率", "销售贡献占比"]:
+    for col in [
+        "累计销售额", "累计赎回额", "累计净流入", "最新期末保有",
+        "期末保有", "净流入变化", "归因管理费收入", "渠道总成本",
+    ]:
+        if col in out:
+            out[col] = out[col].map(lambda value: money(value) if pd.notna(value) else "—")
+    for col in ["累计净流入率", "近12个月净流入率", "销售贡献占比", "赎回率"]:
         if col in out:
             out[col] = out[col].map(lambda v: f"{v:.1%}" if pd.notna(v) else "—")
     for col in ["近12个月销售同比"]:
@@ -850,20 +856,44 @@ with tab_history:
     )
     trend = monthly_trend(df)
     if not trend.empty:
-        trend_long = trend.melt(
-            id_vars="month", value_vars=["sales_amount", "net_flow"],
-            var_name="metric", value_name="amount",
+        st.markdown("#### 月度趋势｜销售额与净流入分图展示")
+        trend_plot = trend.copy()
+        trend_plot["sales_yi"] = trend_plot["sales_amount"] / 100_000_000
+        trend_plot["net_flow_yi"] = trend_plot["net_flow"] / 100_000_000
+        fig = make_subplots(
+            rows=2, cols=1, shared_xaxes=True, vertical_spacing=0.08,
+            row_heights=[0.66, 0.34],
+            subplot_titles=("销售额（亿元）", "净流入（亿元）"),
         )
-        trend_long["metric"] = trend_long["metric"].map({"sales_amount": "销售额", "net_flow": "净流入"})
-        fig = px.line(
-            trend_long, x="month", y="amount", color="metric", markers=True,
-            labels={"month": "月份", "amount": "金额", "metric": "指标"},
-            color_discrete_map={"销售额": "#2673a6", "净流入": "#21a179"},
+        fig.add_trace(
+            go.Bar(
+                x=trend_plot["month"], y=trend_plot["sales_yi"], name="销售额",
+                marker_color=COLOR_SCALE,
+                hovertemplate="%{x|%Y-%m}<br>销售额 %{y:.2f} 亿元<extra></extra>",
+            ),
+            row=1, col=1,
         )
+        fig.add_trace(
+            go.Scatter(
+                x=trend_plot["month"], y=trend_plot["net_flow_yi"],
+                name="净流入", mode="lines+markers+text",
+                line=dict(color=COLOR_QUALITY, width=2.5),
+                marker=dict(size=6, color=COLOR_QUALITY),
+                text=[f"{value:.2f}" for value in trend_plot["net_flow_yi"]],
+                textposition="top center", textfont=dict(size=10, color=COLOR_QUALITY),
+                hovertemplate="%{x|%Y-%m}<br>净流入 %{y:.2f} 亿元<extra></extra>",
+            ),
+            row=2, col=1,
+        )
+        fig.add_hline(y=0, line_dash="dot", line_color=COLOR_BASELINE, row=2, col=1)
+        fig.update_yaxes(title_text="销售额（亿元）", row=1, col=1, zeroline=False)
+        fig.update_yaxes(title_text="净流入（亿元）", row=2, col=1, zeroline=False)
+        fig.update_xaxes(title_text="月份", tickformat="%Y-%m", row=2, col=1)
         fig.update_layout(
-            height=330, margin=dict(t=15, l=10, r=10, b=10),
-            legend_title_text="", paper_bgcolor="rgba(0,0,0,0)",
-            plot_bgcolor="rgba(0,0,0,0)", hovermode="x unified",
+            height=480, margin=dict(t=48, l=55, r=15, b=36),
+            legend_title_text="", showlegend=False,
+            paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
+            font=dict(size=12, color="#334155"),
         )
         st.plotly_chart(fig, use_container_width=True)
 
@@ -890,10 +920,15 @@ with tab_history:
         st.markdown("#### 总行销售贡献")
         bank_perf = grouped_performance(df, "bank").sort_values("sales_amount")
         if not bank_perf.empty:
+            bank_plot = bank_perf.copy()
+            bank_plot["sales_yi"] = bank_plot["sales_amount"] / 100_000_000
             bank_fig = px.bar(
-                bank_perf, x="sales_amount", y="bank", orientation="h",
-                color="net_flow_rate", color_continuous_scale="RdYlGn",
-                labels={"sales_amount": "累计销售额", "bank": "总行", "net_flow_rate": "累计净流入率"},
+                bank_plot, x="sales_yi", y="bank", orientation="h",
+                color="net_flow_rate", color_continuous_scale=["#e8f1ee", COLOR_QUALITY],
+                labels={
+                    "sales_yi": "累计销售额（亿元）", "bank": "总行",
+                    "net_flow_rate": "累计净流入率",
+                },
             )
             bank_fig.update_layout(
                 height=max(260, 55 * len(bank_perf)), margin=dict(t=10, l=10, r=65, b=10),
@@ -989,10 +1024,15 @@ with tab_history:
                 branch_view = branch_view.sort_values("sales_amount", ascending=False).head(15).copy()
                 branch_view["org_path"] = branch_view[["bank", "province", "branch"]].astype(str).agg(" / ".join, axis=1)
                 branch_view = branch_view.sort_values("sales_amount")
+                branch_view["sales_yi"] = branch_view["sales_amount"] / 100_000_000
                 bfig = px.bar(
-                    branch_view, x="sales_amount", y="org_path", orientation="h",
-                    color="net_flow_rate", color_continuous_scale="RdYlGn",
-                    labels={"sales_amount": "累计销售额", "org_path": "总行 / 省份 / 分支行", "net_flow_rate": "累计净流入率"},
+                    branch_view, x="sales_yi", y="org_path", orientation="h",
+                    color="net_flow_rate", color_continuous_scale=["#e8f1ee", COLOR_QUALITY],
+                    labels={
+                        "sales_yi": "累计销售额（亿元）",
+                        "org_path": "总行 / 省份 / 分支行",
+                        "net_flow_rate": "累计净流入率",
+                    },
                     hover_data=["bank", "province", "branch", "net_flow", "latest_aum"],
                 )
                 bfig.update_layout(
@@ -1024,11 +1064,13 @@ with tab_history:
                     )
             with c2:
                 branch_trend = monthly_trend(org_data)
-                st.plotly_chart(
-                    px.line(branch_trend, x="month", y="sales_amount", markers=True,
-                            labels={"month": "月份", "sales_amount": "销售额"}),
-                    use_container_width=True,
+                branch_trend["sales_yi"] = branch_trend["sales_amount"] / 100_000_000
+                branch_line = px.line(
+                    branch_trend, x="month", y="sales_yi", markers=True,
+                    color_discrete_sequence=[COLOR_SCALE],
+                    labels={"month": "月份", "sales_yi": "销售额（亿元）"},
                 )
+                st.plotly_chart(branch_line, use_container_width=True)
 
 with tab_product:
     st.subheader("产品 × 渠道经营表现")
