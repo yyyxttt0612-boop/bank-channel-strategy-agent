@@ -34,7 +34,7 @@
 | customer_asset_aum | 客群资产保有 | 月末快照；同一客群跨产品重复值不得累加 |
 | channel_cost / activity_cost / sales_cost | 渠道 / 活动 / 销售费用 | 明确费用分摊和唯一计量粒度，避免跨产品重复 |
 | bank_commission_income | 合作银行中收 / 代销收入 | 银行财务确认口径；不能用基金公司销售额或管理费收入代替 |
-| bank_channel_aum | 合作行渠道基金保有 | 月末存量快照；不是银行全口径AUM |
+| bank_channel_fund_aum | 合作行渠道基金保有 | 月末存量快照；不是银行全口径AUM |
 | bank_customer_total / bank_customer_covered | 目标客群数 / 已覆盖客群数 | 同一银行、客群、月份定义；仅在分母完整时计算覆盖率 |
 | bank_deposit_increment | 与渠道经营相关的存款增量 | 仅接受银行提供并说明归因方法的口径，不据基金销售额推导因果关系 |
 | attributed_management_fee_income | 归因至该渠道的管理费收入 | 需有财务核算 / 分摊规则；与银行中收分开记录 |
