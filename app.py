@@ -26,6 +26,9 @@ organization_performance = channel_analytics.organization_performance
 scenario_projection = channel_analytics.scenario_projection
 scenario_reference = channel_analytics.scenario_reference
 product_channel_fit = channel_analytics.product_channel_fit
+exclude_incomplete_month = channel_analytics.exclude_incomplete_month
+duplicate_key_diagnostics = channel_analytics.duplicate_key_diagnostics
+aum_bridge_reconciliation = channel_analytics.aum_bridge_reconciliation
 
 from src.data_io import validate_and_clean
 from src.demo_data import make_demo_data
@@ -49,7 +52,12 @@ st.markdown(
         padding: 14px 16px; box-shadow: 0 2px 8px rgba(25,45,75,0.035);
       }
       [data-testid="stMetricLabel"] { color: #62718a; font-size: 0.82rem; }
-      [data-testid="stMetricValue"] { color: #14243a; font-weight: 700; }
+      [data-testid="stMetricValue"] {
+        color: #14243a; font-weight: 700; font-size: clamp(1.05rem, 1.25vw, 1.45rem);
+        line-height: 1.2; white-space: normal; overflow-wrap: anywhere;
+      }
+      [data-testid="stMetricLabel"] { white-space: normal; overflow-wrap: anywhere; }
+      [data-testid="stDataFrame"] { max-width: 100%; }
       div[data-testid="stTabs"] button { font-weight: 600; }
       .hero {
         background: linear-gradient(115deg, #142b49 0%, #1d4567 70%, #24627a 100%);
@@ -234,7 +242,16 @@ def render_management_alerts(data: pd.DataFrame, topics: list[str], title: str =
         st.caption("当前范围未触发本窗口的预设预警规则；未触发不代表没有潜在风险。")
         return
     st.markdown(f"#### {title}")
-    st.dataframe(relevant, use_container_width=True, hide_index=True)
+    column_config = {
+        "当前信号": st.column_config.TextColumn("当前信号", width="medium"),
+        "管理动作": st.column_config.TextColumn("管理动作", width="large"),
+        "下期监控指标": st.column_config.TextColumn("下期监控指标", width="large"),
+        "判断依据": st.column_config.TextColumn("判断依据", width="large"),
+    }
+    st.dataframe(
+        relevant, use_container_width=True, hide_index=True,
+        column_config=column_config,
+    )
 
 def load_signal_file(uploaded) -> pd.DataFrame:
     if uploaded is None:
@@ -291,9 +308,33 @@ def calculate_external_adjustments(signals: pd.DataFrame, data: pd.DataFrame) ->
     return {name: tuple(values) for name, values in impact.items()}, valid
 
 
-df_raw, data_source_label = load_data()
-if df_raw.empty:
+df_loaded, data_source_label = load_data()
+if df_loaded.empty:
     st.warning("当前数据为空，没有可分析的记录。")
+    st.stop()
+
+st.sidebar.markdown("---")
+st.sidebar.markdown("### 日期口径")
+grain_label = st.sidebar.selectbox(
+    "日期字段含义",
+    ["自动识别", "月度汇总", "日度明细"],
+    help="月度汇总的日期是月份标签；日度明细按实际交易日期记录。自动识别可手动覆盖。",
+)
+grain_value = {
+    "自动识别": "auto",
+    "月度汇总": "monthly",
+    "日度明细": "daily",
+}[grain_label]
+df_raw, date_status = exclude_incomplete_month(df_loaded, grain_value)
+if df_raw.empty:
+    cutoff_label = (
+        date_status["data_cutoff"].strftime("%Y-%m-%d")
+        if date_status["data_cutoff"] is not None else "未知"
+    )
+    st.error(
+        f"日度数据截至 {cutoff_label}，当前没有已结束的完整月份可供同比 / 环比分析。"
+        "请补充完整月份，或确认源数据实际为月度汇总后调整日期口径。"
+    )
     st.stop()
 
 min_date = df_raw["month"].min().date()
@@ -328,10 +369,22 @@ st.markdown(
     """,
     unsafe_allow_html=True,
 )
-source_col, period_col, rows_col = st.columns([2, 1, 1])
+source_col, period_col, rows_col, cutoff_col = st.columns([1.8, 1.25, 0.8, 1.5])
 source_col.caption(f"当前数据：{data_source_label}")
 period_col.caption(f"分析期间：{df['month'].min():%Y-%m} 至 {df['month'].max():%Y-%m}")
 rows_col.caption(f"有效记录：{len(df):,} 行")
+if date_status["grain"] == "monthly":
+    cutoff_col.caption(
+        f"日期口径：月度汇总｜截至 {date_status['latest_complete_month']:%Y-%m}"
+    )
+else:
+    excluded_label = (
+        f"｜剔除未完整月 {date_status['excluded_month']:%Y-%m}"
+        if date_status["excluded_month"] is not None else ""
+    )
+    cutoff_col.caption(
+        f"日期口径：日度明细｜数据截止 {date_status['data_cutoff']:%Y-%m-%d}{excluded_label}"
+    )
 
 kpi = kpi_summary(df)
 k1, k2, k3, k4, k5, k6 = st.columns(6)
@@ -341,6 +394,158 @@ k3.metric("累计净流入", money(kpi["net_flow"]))
 k4.metric("最新期末保有", money(kpi["aum"]))
 k5.metric("合作总行", f"{kpi['banks']:,} 家")
 k6.metric("活跃分支机构", f"{kpi['branches']:,} 家")
+
+st.markdown("## 本期经营结论")
+st.caption(
+    "先看本期最重要的经营判断和待决策事项。结论基于当前筛选范围和已提供字段；"
+    "缺少银行内部数据、准入数据或费用归因时，不作越界推断。"
+)
+home_metrics = management_metrics(df)
+product_summary = grouped_performance(df, "product_type")
+if not product_summary.empty:
+    product_summary["sales_share"] = product_summary.sales_amount / max(
+        float(product_summary.sales_amount.sum()), 1.0
+    )
+    top_sales_type = product_summary.sort_values("sales_amount", ascending=False).iloc[0]
+    flow_candidates = product_summary[product_summary.sales_amount > 0].dropna(
+        subset=["net_flow_rate"]
+    )
+    top_flow_type = (
+        flow_candidates.sort_values("net_flow_rate", ascending=False).iloc[0]
+        if not flow_candidates.empty else None
+    )
+else:
+    top_sales_type = None
+    top_flow_type = None
+
+bridge = aum_bridge_reconciliation(df)
+branch_summary = organization_performance(df).sort_values(
+    "sales_amount", ascending=False
+)
+summary_cols = st.columns(3)
+with summary_cols[0]:
+    with st.container(border=True):
+        st.markdown("**判断 1｜增长与资金质量**")
+        flow_rate = home_metrics["net_flow_rate"] if home_metrics else 0.0
+        st.markdown(
+            f"销售 **{money(kpi['sales'])}**，赎回 **{money(kpi['redemption'])}**，"
+            f"净流入 **{money(kpi['net_flow'])}**。"
+        )
+        st.write(
+            f"累计净流入率 **{flow_rate:.1%}**；期末保有为独立存量指标 "
+            f"**{money(kpi['aum'])}**，不能直接等同累计净流入。"
+        )
+        if bridge["available"]:
+            st.caption(
+                f"最新月保有勾稽差额：{money(bridge['difference'])}。"
+                "勾稽公式 = 期初保有 + 净流入 + 投资损益 + 其他调整。"
+            )
+        else:
+            st.warning(
+                "缺少期初保有、投资损益或其他保有调整字段，当前不能解释保有变化，"
+                "也不能把净流入与期末保有之差直接称为投资收益。"
+            )
+with summary_cols[1]:
+    with st.container(border=True):
+        st.markdown("**判断 2｜产品结构与质量线索**")
+        if top_sales_type is not None:
+            st.write(
+                f"销售贡献最高的是 **{top_sales_type['product_type']}**，"
+                f"占总销售 **{top_sales_type.sales_share:.1%}**。"
+            )
+        if top_flow_type is not None:
+            st.write(
+                f"产品类型中净流入率最高的是 **{top_flow_type['product_type']}**"
+                f"（**{top_flow_type.net_flow_rate:.1%}**）。"
+            )
+            if top_sales_type is not None and str(top_flow_type["product_type"]) != str(top_sales_type["product_type"]):
+                st.info("规模贡献领先与资金质量领先并非同一品类，建议进一步核查差异原因。")
+        st.caption("以上只反映当前已发生业务的销售与资金流，不直接代表客户需求、适当性或未来增长空间。")
+with summary_cols[2]:
+    with st.container(border=True):
+        st.markdown("**判断 3｜渠道结构与覆盖**")
+        bank_count = int(df["bank"].nunique())
+        branch_count = int(len(branch_summary))
+        st.write(f"当前覆盖 **{bank_count} 家总行、{branch_count} 家分支机构**。")
+        if home_metrics and home_metrics["bank_concentration_informative"]:
+            st.write(f"前三家总行销售占比 **{home_metrics['top3_bank_share']:.1%}**。")
+        else:
+            st.write(
+                f"总行样本只有 **{bank_count} 家**，前三家占比没有区分度，"
+                "不作为集中度预警依据。"
+            )
+        if home_metrics and home_metrics["branch_concentration_informative"]:
+            st.write(f"前三家分支行销售占比 **{home_metrics['top3_branch_share']:.1%}**。")
+        else:
+            st.write("有效分支机构不超过3家，暂不评价前三家分支行集中度。")
+        st.caption("实际有销售的分支机构数量不等于银行全部可售网点。")
+
+st.markdown("### 本期需要讨论 / 决策的两项重点")
+home_attention = management_watchlist(df)
+home_decisions = []
+if not home_attention.empty:
+    for _, item in home_attention[
+        home_attention["优先级"].isin(["P1", "P2"])
+    ].head(2).iterrows():
+        home_decisions.append({
+            "待决策事项": item["关注事项"],
+            "当前依据": item["当前信号"],
+            "建议动作": item["管理动作"],
+            "责任人": "",
+            "计划完成日期": pd.NaT,
+            "状态": "待确认",
+        })
+if len(home_decisions) < 2:
+    fallback_decisions = [
+        {
+            "待决策事项": "银行视角经营指标",
+            "当前依据": "当前数据未包含银行中收、客户覆盖或存款派生等合作行结果指标",
+            "建议动作": "明确合作银行可提供的指标、定义、统计周期和数据责任人",
+            "责任人": "",
+            "计划完成日期": pd.NaT,
+            "状态": "待确认",
+        },
+        {
+            "待决策事项": "产品准入与在售货架",
+            "当前依据": "当前数据没有总行 × 产品准入、在售状态、额度和可售网点清单",
+            "建议动作": "整理银行产品准入及在售清单，按生效日期维护产品货架和可售状态",
+            "责任人": "",
+            "计划完成日期": pd.NaT,
+            "状态": "待确认",
+        },
+    ]
+    for item in fallback_decisions:
+        if len(home_decisions) >= 2:
+            break
+        if item["待决策事项"] not in [row["待决策事项"] for row in home_decisions]:
+            home_decisions.append(item)
+
+decision_frame = pd.DataFrame(home_decisions)
+decision_config = {
+    "待决策事项": st.column_config.TextColumn("待决策事项", width="medium", disabled=True),
+    "当前依据": st.column_config.TextColumn("当前依据", width="large", disabled=True),
+    "建议动作": st.column_config.TextColumn("建议动作", width="large"),
+    "责任人": st.column_config.TextColumn("责任人", width="medium"),
+    "计划完成日期": st.column_config.DateColumn("计划完成日期", format="YYYY-MM-DD", width="medium"),
+    "状态": st.column_config.SelectboxColumn(
+        "状态", options=["待确认", "未开始", "进行中", "待协同", "已完成", "暂缓"],
+        default="待确认", width="small",
+    ),
+}
+edited_home_decisions = st.data_editor(
+    decision_frame, use_container_width=True, hide_index=True,
+    column_config=decision_config, key="home_decision_tracker",
+)
+st.download_button(
+    "导出本期经营结论与待决策事项",
+    edited_home_decisions.to_csv(index=False).encode("utf-8-sig"),
+    file_name="monthly_business_conclusions_and_decisions.csv",
+    mime="text/csv",
+)
+st.caption(
+    "责任人与完成日期由团队在本次复盘中确认。当前行动台账可在会话内编辑并导出；"
+    "尚未接入数据库，不能保证多成员实时共享或长期保存。"
+)
 
 tab_history, tab_product, tab_profile, tab_opportunity, tab_strategy, tab_quality = st.tabs(
     ["历史经营分析", "产品 × 渠道", "经营画像", "增长机会", "战略情景", "数据质量"]
@@ -363,7 +568,10 @@ with tab_history:
             "最新月销售环比",
             f"{history_management['latest_month_mom']:+.1%}" if pd.notna(history_management["latest_month_mom"]) else "样本不足",
         )
-        summary_cols[2].metric("前三家总行销售占比", f"{history_management['top3_bank_share']:.1%}")
+        summary_cols[2].metric(
+            "前三家总行销售占比",
+            f"{history_management['top3_bank_share']:.1%}" if history_management["bank_concentration_informative"] else "样本不足",
+        )
         summary_cols[3].metric("前三家分支行销售占比", f"{history_management['top3_branch_share']:.1%}")
         summary_cols[4].metric("累计净流入率", f"{history_management['net_flow_rate']:.1%}")
         summary_cols[5].metric("累计赎回率", f"{history_management['redemption_rate']:.1%}")
@@ -470,7 +678,10 @@ with tab_history:
         org_data = filter_scope(df, org_bank, org_province, org_branch)
         org_kpi = kpi_summary(org_data)
         path_parts = list(org_branch) if org_branch is not None else [
-            p for p in [org_bank, org_province] if p and not p.startswith("全部")
+            p for p in [
+                (selected_bank_global if org_bank == "全部总行" else org_bank),
+                org_province,
+            ] if p and not p.startswith("全部")
         ]
         st.markdown(
             "当前观察路径：" + " ".join(
@@ -898,11 +1109,12 @@ with tab_opportunity:
             "各分项为当前同组 0–100 分位。增长或样本不足时使用中性分并标记数据状态。"
         )
 
-        top = opps.head(15).sort_values("opportunity_score")
+        top = opps.head(15).sort_values("opportunity_score").copy()
+        top["当前同组相对核查分"] = top["opportunity_score"].round(0).astype(int)
         opp_fig = px.bar(
-            top, x="opportunity_score", y=opp_dimension, orientation="h",
-            color="priority", text="opportunity_score",
-            labels={"opportunity_score": "内部相对机会分", opp_dimension: opp_dimension_label, "priority": "核查优先级"},
+            top, x="当前同组相对核查分", y=opp_dimension, orientation="h",
+            color="priority", text="当前同组相对核查分",
+            labels={"当前同组相对核查分": "当前筛选同组相对核查分（整数）", opp_dimension: opp_dimension_label, "priority": "核查优先级"},
         )
         opp_fig.update_traces(textposition="outside", cliponaxis=False)
         opp_fig.update_layout(
@@ -930,10 +1142,13 @@ with tab_opportunity:
         ])
         detail_left, detail_right = st.columns([1, 1.2])
         with detail_left:
-            st.metric("内部相对机会分", f"{selected_opp.opportunity_score:.1f} / 100")
+            st.metric("当前同组相对核查分", f"{selected_opp.opportunity_score:.0f} / 100")
             st.metric("建议核查级别", selected_opp.priority)
             st.write(selected_opp.interpretation)
-            st.caption(selected_opp.growth_data_status)
+            st.caption(
+                f"{selected_opp.growth_data_status}；分数为当前筛选范围内的组内相对排序，"
+                "会随统计期间、总行范围和比较对象变化，不是预测值，不可跨期比较。"
+            )
         with detail_right:
             part_fig = px.bar(
                 component_view, x="分项得分", y="评分因子", orientation="h",
@@ -1019,7 +1234,10 @@ with tab_strategy:
     strategy_management = management_metrics(df)
     if strategy_management:
         strategy_cols = st.columns(5)
-        strategy_cols[0].metric("前三家总行占比", f"{strategy_management['top3_bank_share']:.1%}")
+        strategy_cols[0].metric(
+            "前三家总行占比",
+            f"{strategy_management['top3_bank_share']:.1%}" if strategy_management["bank_concentration_informative"] else "样本不足",
+        )
         strategy_cols[1].metric("前三家分支行占比", f"{strategy_management['top3_branch_share']:.1%}")
         strategy_cols[2].metric("产品类型 HHI", f"{strategy_management['product_hhi']:.2f}")
         strategy_cols[3].metric("累计净流入率", f"{strategy_management['net_flow_rate']:.1%}")
@@ -1437,17 +1655,26 @@ with tab_quality:
     quality_3.metric("分支机构路径数", f"{organization_performance(df).shape[0]:,}")
     quality_4.metric("产品数量", f"{df['product'].nunique():,}")
 
-    key_columns = [c for c in ["date", "bank", "province", "branch", "product"] if c in df.columns]
-    duplicate_count = int(df.duplicated(subset=key_columns, keep=False).sum()) if key_columns else 0
+    duplicate_diagnostics = duplicate_key_diagnostics(df)
+    key_columns = duplicate_diagnostics["key_columns"]
+    duplicate_count = duplicate_diagnostics["duplicate_rows"]
     branch_name_paths = df[["branch", "bank", "province"]].drop_duplicates()
     reused_branch_names = int(
         branch_name_paths.groupby("branch")[["bank", "province"]].nunique().max(axis=1).gt(1).sum()
     ) if not branch_name_paths.empty else 0
 
     if duplicate_count:
-        st.warning(f"发现 {duplicate_count:,} 行在日期、总行、省份、分支行、产品组合上重复，请确认是否重复导入。")
+        st.warning(
+            f"发现 {duplicate_diagnostics['duplicate_key_count']:,} 个疑似重复业务键，"
+            f"涉及 {duplicate_count:,} 行，其中重复多出的记录 {duplicate_diagnostics['excess_rows']:,} 行。"
+            "系统已将客群分类、年龄、资产层级、风险偏好和客户来源纳入业务键；"
+            "请结合数据粒度和交易流水号复核，不将疑似重复直接等同于重复导入。"
+        )
     else:
-        st.success("未发现相同日期、总行、省份、分支行、产品组合的重复记录。")
+        st.success("按当前业务键未发现疑似重复记录（已纳入可用的客群细分维度）。")
+    st.caption("当前校验业务键：" + " × ".join(key_columns))
+    if date_status["grain"] == "daily" and "transaction_id" not in df.columns:
+        st.info("当前为日度数据且未提供交易流水号；同一自然键下多笔真实交易可能被标记为疑似重复，建议补充稳定交易 ID。")
     if reused_branch_names:
         st.info(
             f"发现 {reused_branch_names} 个分支行名称对应多个总行/省份路径。"
@@ -1464,6 +1691,7 @@ with tab_quality:
         "risk_tolerance", "customer_source", "customer_count",
         "active_customer_count", "new_customer_count", "customer_asset_aum",
         "channel_cost", "activity_cost", "sales_cost",
+        "begin_aum", "investment_pnl", "other_aum_adjustments",
     ]
     all_fields = required_fields + optional_fields
     completeness = pd.DataFrame({
@@ -1480,10 +1708,36 @@ with tab_quality:
     completeness["完整率"] = completeness["完整率"].map(lambda v: f"{v:.1%}")
     st.dataframe(completeness, use_container_width=True, hide_index=True)
 
+    st.markdown("#### 期末保有勾稽")
+    bridge = aum_bridge_reconciliation(df)
+    if bridge["available"]:
+        bridge_view = pd.DataFrame([
+            {"勾稽项目": "期初保有", "金额": money(bridge["begin_aum"])},
+            {"勾稽项目": "本期净流入", "金额": money(bridge["net_flow"])},
+            {"勾稽项目": "投资损益", "金额": money(bridge["investment_pnl"])},
+            {"勾稽项目": "其他保有调整", "金额": money(bridge["other_aum_adjustments"])},
+            {"勾稽项目": "勾稽计算期末保有", "金额": money(bridge["reconciled_end_aum"])},
+            {"勾稽项目": "实际期末保有", "金额": money(bridge["observed_end_aum"])},
+            {"勾稽项目": "勾稽差额（实际 - 计算）", "金额": money(bridge["difference"])},
+        ])
+        st.dataframe(bridge_view, use_container_width=True, hide_index=True)
+        st.caption(
+            f"口径：{bridge['latest_month']:%Y-%m}，覆盖 {bridge['complete_rows']:,} 行。"
+            "公式：期末保有 = 期初保有 + 净流入 + 投资损益 + 其他调整。"
+        )
+    else:
+        missing_bridge = bridge["missing_fields"]
+        st.warning(
+            "当前尚不能完成保有勾稽。缺少或未完整提供字段："
+            + ("、".join(missing_bridge) if missing_bridge else "最新月份存在空值")
+            + "。因此不能把期末保有与累计净流入的差额直接解释为投资收益。"
+        )
+
     st.markdown("#### 当前数据口径")
     st.write("- 历史分析、画像、机会和战略情景共用同一统计期间与总行筛选。")
     st.write("- 组织层级按总行 → 省份 → 分支行构建；有机构编码时建议同时提供 bank_id / branch_id。")
     st.write("- 期末保有按每条组织路径 × 产品的最新一期记录汇总，不能把月末存量快照逐月累加。")
+    st.write("- 若要解释保有变化，需在同一统计粒度提供期初保有、净流入、投资损益和其他调整；未勾稽前不把保有与净流入差额当作收益。")
     st.write("- 如果上传的是交易流水而非月度汇总，销售与赎回可汇总，但期末保有必须先转换为期末快照口径。")
     st.write("- 当前版本没有自动识别机构更名、撤并、跨区域调整；历史组织归属需要时态机构维表支持。")
     st.caption(
