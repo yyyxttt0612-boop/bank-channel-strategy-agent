@@ -40,6 +40,10 @@ def test_demo_data_and_validation():
     assert not errors
     assert len(clean) > 0
     assert clean.month.nunique() == 24
+    assert {"begin_aum", "investment_pnl", "other_aum_adjustments"}.issubset(clean.columns)
+    bridge = aum_bridge_reconciliation(clean)
+    assert bridge["available"] is True
+    assert bridge["difference"] == pytest.approx(0.0, abs=0.02)
 
 
 def test_kpi_summary_handles_product_column_name():
@@ -147,7 +151,9 @@ def test_opportunity_score_weights_are_transparent_and_sum_to_one():
         + opp.flow_quality_score * OPPORTUNITY_WEIGHTS["flow_quality_score"]
         + opp.coverage_gap_score * OPPORTUNITY_WEIGHTS["coverage_gap_score"]
     )
-    assert opp.opportunity_score.tolist() == pytest.approx(recomputed.round(1).tolist())
+    assert opp.opportunity_score.tolist() == pytest.approx(recomputed.round(0).tolist())
+    assert opp.opportunity_score.mod(1).eq(0).all()
+    assert opp.score_method.str.contains("不可跨期直接比较").all()
     assert opp.peer_count.eq(len(opp)).all()
 
 
@@ -167,22 +173,33 @@ def test_opportunity_levers_are_specific_and_include_gating_conditions():
 
 
 
-def test_date_grain_identifies_monthly_aggregate_and_excludes_daily_partial_month():
+def test_date_grain_identifies_monthly_aggregate_and_excludes_ambiguous_current_month():
+    today = "2026-12-09"
     monthly = pd.DataFrame({
         "date": pd.to_datetime(["2026-10-01", "2026-11-01", "2026-12-01"]),
         "month": pd.to_datetime(["2026-10-01", "2026-11-01", "2026-12-01"]),
     })
     assert infer_date_grain(monthly) == "monthly"
-    monthly_filtered, monthly_meta = exclude_incomplete_month(monthly, "auto")
-    assert len(monthly_filtered) == 3
-    assert monthly_meta["excluded_month"] is None
+
+    # Auto mode cannot infer that a current-month label represents a closed month.
+    auto_filtered, auto_meta = exclude_incomplete_month(monthly, "auto", today=today)
+    assert auto_filtered["month"].max() == pd.Timestamp("2026-11-01")
+    assert auto_meta["excluded_month"] == pd.Timestamp("2026-12-01")
+    assert auto_meta["excluded_month_calendar_days"] == 1
+    assert auto_meta["excluded_month_total_days"] == 31
+    assert auto_meta["excluded_month_calendar_progress"] == pytest.approx(1 / 31)
+
+    # Users can explicitly confirm a closed monthly aggregate.
+    confirmed_monthly, confirmed_meta = exclude_incomplete_month(monthly, "monthly", today=today)
+    assert len(confirmed_monthly) == 3
+    assert confirmed_meta["excluded_month"] is None
 
     dates = pd.date_range("2026-11-01", "2026-11-30", freq="D").tolist()
     dates.append(pd.Timestamp("2026-12-01"))
     daily = pd.DataFrame({"date": dates})
     daily["month"] = daily["date"].dt.to_period("M").dt.to_timestamp()
     assert infer_date_grain(daily) == "daily"
-    daily_filtered, daily_meta = exclude_incomplete_month(daily, "auto")
+    daily_filtered, daily_meta = exclude_incomplete_month(daily, "auto", today=today)
     assert daily_filtered["month"].max() == pd.Timestamp("2026-11-01")
     assert daily_meta["excluded_month"] == pd.Timestamp("2026-12-01")
 
@@ -198,6 +215,23 @@ def test_duplicate_diagnostics_include_customer_dimensions_in_business_key():
     assert diagnostics["duplicate_key_count"] == 1
     assert diagnostics["duplicate_rows"] == 2
     assert diagnostics["excess_rows"] == 1
+    assert diagnostics["business_duplicate_rows"] == 2
+
+    # Same natural key with different measured values is not an exact row duplicate.
+    first = clean.iloc[[0]].copy()
+    changed = first.copy()
+    changed["sales_amount"] = changed["sales_amount"] + 1
+    natural_key_candidates = duplicate_key_diagnostics(
+        pd.concat([first, changed], ignore_index=True)
+    )
+    assert natural_key_candidates["duplicate_key_count"] == 1
+    assert natural_key_candidates["business_duplicate_rows"] == 2
+    assert natural_key_candidates["exact_duplicate_rows"] == 0
+
+    # Empty optional ID columns must not become part of the business key.
+    with_blank_ids = clean.assign(transaction_id="")
+    blank_id_diagnostics = duplicate_key_diagnostics(with_blank_ids)
+    assert "transaction_id" not in blank_id_diagnostics["key_columns"]
 
 
 def test_aum_bridge_reconciliation_requires_full_fields_and_reconciles():
