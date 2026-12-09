@@ -2848,15 +2848,20 @@ with tab_quality:
     st.markdown("#### 期末保有勾稽")
     bridge = aum_bridge_reconciliation(df)
     if bridge["available"]:
-        bridge_view = pd.DataFrame([
+        bridge_rows = [
             {"勾稽项目": "期初保有", "金额": money(bridge["begin_aum"])},
             {"勾稽项目": "本期净流入", "金额": money(bridge["net_flow"])},
             {"勾稽项目": "投资损益", "金额": money(bridge["investment_pnl"])},
             {"勾稽项目": "其他保有调整", "金额": money(bridge["other_aum_adjustments"])},
             {"勾稽项目": "勾稽计算期末保有", "金额": money(bridge["reconciled_end_aum"])},
             {"勾稽项目": "实际期末保有", "金额": money(bridge["observed_end_aum"])},
-            {"勾稽项目": "勾稽差额（实际 - 计算）", "金额": money(bridge["difference"])},
-        ])
+        ]
+        if bridge.get("begin_vs_previous_end_delta") is not None:
+            bridge_rows.insert(1, {
+                "勾稽项目": "较上期期末保有变化",
+                "金额": money(bridge["begin_vs_previous_end_delta"]),
+            })
+        bridge_view = pd.DataFrame(bridge_rows)
         compact_dataframe(bridge_view, use_container_width=True, hide_index=True)
         st.caption(
             f"口径：{bridge['latest_month']:%Y-%m}，覆盖 {bridge['complete_rows']:,} 行。"
