@@ -489,9 +489,24 @@ with summary_cols[2]:
         else:
             st.write("当前仅有一家总行，无法评价总行间集中度。")
         if home_metrics and home_metrics["branch_concentration_informative"]:
-            st.write(f"前三家分支行销售占比 **{home_metrics['top3_branch_share']:.1%}**。")
+            st.write(
+                f"分支行 HHI **{home_metrics['branch_hhi']:.2f}**，"
+                f"最大分支行销售占比 **{branch_summary.iloc[0]['sales_share']:.1%}**。"
+            )
+            if home_metrics["top3_branch_share_informative"]:
+                st.write(f"前三家分支行销售占比 **{home_metrics['top3_branch_share']:.1%}**。")
+                equal_share_baseline = 3 / max(branch_count, 1)
+                concentration_multiple = home_metrics["top3_branch_share"] / equal_share_baseline
+                if concentration_multiple <= 1.75:
+                    st.caption("当前分支贡献较分散，尚未形成明显的头部网点打法。")
+                elif concentration_multiple >= 3.0:
+                    st.caption("头部网点贡献显著高于均匀分布基准，需检查依赖并验证打法复制。")
+                else:
+                    st.caption("分支贡献存在一定头部差异，可结合净流入和单位资源产出复盘。")
+            else:
+                st.caption("有效分支样本少于6家，前三家占比区分度有限，优先看HHI。")
         else:
-            st.write("有效分支机构不超过3家，暂不评价前三家分支行集中度。")
+            st.write("当前有效分支机构不超过1家，无法评价分支间集中度。")
         st.caption("实际有销售的分支机构数量不等于银行全部可售网点。")
 
 st.markdown("### 本期需要讨论 / 决策的两项重点")
@@ -586,7 +601,10 @@ with tab_history:
             f"总行 HHI｜{history_management['bank_count']} 家",
             f"{history_management['bank_hhi']:.2f}" if history_management["bank_concentration_informative"] else "单一总行",
         )
-        summary_cols[3].metric("前三家分支行销售占比", f"{history_management['top3_branch_share']:.1%}")
+        summary_cols[3].metric(
+            "前三家分支行销售占比",
+            f"{history_management['top3_branch_share']:.1%}" if history_management["top3_branch_share_informative"] else "样本有限",
+        )
         summary_cols[4].metric("累计净流入率", f"{history_management['net_flow_rate']:.1%}")
         summary_cols[5].metric("累计赎回率", f"{history_management['redemption_rate']:.1%}")
     render_management_alerts(
@@ -1252,7 +1270,10 @@ with tab_strategy:
             f"总行 HHI｜{strategy_management['bank_count']} 家",
             f"{strategy_management['bank_hhi']:.2f}" if strategy_management["bank_concentration_informative"] else "单一总行",
         )
-        strategy_cols[1].metric("前三家分支行占比", f"{strategy_management['top3_branch_share']:.1%}")
+        strategy_cols[1].metric(
+            "前三家分支行占比",
+            f"{strategy_management['top3_branch_share']:.1%}" if strategy_management["top3_branch_share_informative"] else "样本有限",
+        )
         strategy_cols[2].metric("产品类型 HHI", f"{strategy_management['product_hhi']:.2f}")
         strategy_cols[3].metric("累计净流入率", f"{strategy_management['net_flow_rate']:.1%}")
         strategy_cols[4].metric("累计赎回率", f"{strategy_management['redemption_rate']:.1%}")
