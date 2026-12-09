@@ -1144,6 +1144,30 @@ st.download_button(
     file_name="monthly_business_decisions.csv",
     mime="text/csv",
 )
+data_cutoff_label = (
+    date_status["data_cutoff"].strftime("%Y-%m-%d")
+    if date_status.get("data_cutoff") is not None
+    else f"{df['month'].max():%Y-%m}"
+)
+onepager_conclusions = [
+    (
+        f"资金质量：累计净流入率 {flow_rate:.1%}，累计净流入 {money(kpi['net_flow'])}；"
+        f"{latest_change_text}。{bridge_evidence}"
+    ),
+    f"产品结构：{quality_summary}",
+    f"渠道结构：{channel_summary} {channel_evidence}",
+]
+onepager_pdf = build_monthly_onepager_pdf(
+    df, kpi, edited_home_decisions, onepager_conclusions,
+    data_cutoff_label, owner_label, next_update_label,
+)
+st.download_button(
+    "导出本月一页纸 PDF（A4 纵向）",
+    data=onepager_pdf,
+    file_name="bank_channel_monthly_onepager.pdf",
+    mime="application/pdf",
+    key="download_monthly_onepager_pdf",
+)
 st.caption(
     "当前可在本次会话内选择方案、填写责任人与日期并导出；"
     "飞书 / 任务系统尚未接入，跨成员共享和长期留存仍需平台配置与权限审批。"
