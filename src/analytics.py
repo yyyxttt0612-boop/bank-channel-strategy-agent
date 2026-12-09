@@ -38,7 +38,7 @@ def kpi_summary(df: pd.DataFrame) -> dict:
         "aum": float(latest_rows["end_aum"].sum()),
         "branches": int(df[branch_keys].drop_duplicates().shape[0]) if branch_keys else int(df["branch"].nunique()),
         "products": int(df["product"].nunique()),
-        "banks": int(df["bank"].nunique()) if "bank" in df.columns else 0,
+        "banks": int(df[[c for c in ["bank_id", "bank"] if c in df.columns]].drop_duplicates().shape[0]) if "bank" in df.columns else 0,
     }
 
 def monthly_trend(df: pd.DataFrame, group: str | None = None) -> pd.DataFrame:
@@ -59,9 +59,16 @@ def grouped_performance(df: pd.DataFrame, dimension: str) -> pd.DataFrame:
         sales_amount=("sales_amount", "sum"),
         redemption_amount=("redemption_amount", "sum"),
         net_flow=("net_flow", "sum"),
-        branches=("branch", "nunique"),
         products=("product", "nunique"),
     )
+    # Count distinct organization paths, not distinct branch-name strings.
+    path_columns = list(dict.fromkeys([dimension, *_org_keys(df)]))
+    branch_counts = (
+        df[path_columns].drop_duplicates()
+        .groupby(dimension, as_index=False, dropna=False).size()
+        .rename(columns={"size": "branches"})
+    )
+    out = out.merge(branch_counts, on=dimension, how="left")
     latest = _latest_aum_rows(df)
     aum = latest.groupby(dimension, as_index=False, dropna=False)["end_aum"].sum().rename(columns={"end_aum": "latest_aum"})
     out = out.merge(aum, on=dimension, how="left")
