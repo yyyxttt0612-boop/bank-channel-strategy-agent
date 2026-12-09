@@ -166,6 +166,130 @@ def latest_month_comparison(df: pd.DataFrame) -> pd.DataFrame:
     return result
 
 
+
+def infer_date_grain(df: pd.DataFrame) -> str:
+    """Infer monthly aggregates vs daily observations from date density; callers can override."""
+    if df.empty or "date" not in df.columns:
+        return "monthly"
+    dates = pd.to_datetime(df["date"], errors="coerce").dropna()
+    if dates.empty:
+        return "monthly"
+    months = dates.dt.to_period("M")
+    unique_dates_per_month = dates.groupby(months).nunique()
+    median_days = float(unique_dates_per_month.median()) if len(unique_dates_per_month) else 1.0
+    month_start_or_end = dates.dt.is_month_start | dates.dt.is_month_end
+    boundary_ratio = float(month_start_or_end.mean()) if len(dates) else 1.0
+    return "monthly" if median_days <= 2 and boundary_ratio >= 0.80 else "daily"
+
+
+def exclude_incomplete_month(
+    df: pd.DataFrame, grain: str = "auto"
+) -> tuple[pd.DataFrame, dict]:
+    """Exclude the latest partial calendar month for daily data; monthly aggregates remain complete."""
+    if df.empty:
+        return df.copy(), {
+            "grain": "monthly", "data_cutoff": None, "excluded_month": None,
+            "latest_complete_month": None,
+        }
+    selected_grain = infer_date_grain(df) if grain == "auto" else grain
+    if selected_grain not in {"monthly", "daily"}:
+        raise ValueError("grain must be auto, monthly or daily")
+
+    date_col = "date" if "date" in df.columns else "month"
+    cutoff = pd.to_datetime(df[date_col], errors="coerce").max()
+    latest_month = pd.Timestamp(df["month"].max()).to_period("M").to_timestamp()
+    excluded_month = None
+    filtered = df.copy()
+    if selected_grain == "daily" and pd.notna(cutoff):
+        month_end = latest_month + pd.offsets.MonthEnd(0)
+        if pd.Timestamp(cutoff).normalize() < month_end.normalize():
+            excluded_month = latest_month
+            filtered = filtered[filtered["month"] < latest_month].copy()
+
+    complete_month = pd.Timestamp(filtered["month"].max()) if not filtered.empty else None
+    return filtered, {
+        "grain": selected_grain,
+        "data_cutoff": pd.Timestamp(cutoff) if pd.notna(cutoff) else None,
+        "excluded_month": excluded_month,
+        "latest_complete_month": complete_month,
+    }
+
+
+def duplicate_key_diagnostics(df: pd.DataFrame) -> dict:
+    """Check likely business-grain duplicates without collapsing customer-segment rows."""
+    candidates = [
+        "date", "bank_id", "bank", "province", "branch_id", "branch",
+        "product_id", "product", "customer_segment", "customer_age_band",
+        "customer_asset_band", "risk_tolerance", "customer_source",
+    ]
+    keys = [column for column in candidates if column in df.columns]
+    if df.empty or not keys:
+        return {
+            "key_columns": keys, "duplicate_key_count": 0,
+            "duplicate_rows": 0, "excess_rows": 0,
+        }
+    duplicated_mask = df.duplicated(subset=keys, keep=False)
+    excess_mask = df.duplicated(subset=keys, keep="first")
+    duplicate_keys = (
+        df.loc[duplicated_mask, keys].drop_duplicates().shape[0]
+        if duplicated_mask.any() else 0
+    )
+    return {
+        "key_columns": keys,
+        "duplicate_key_count": int(duplicate_keys),
+        "duplicate_rows": int(duplicated_mask.sum()),
+        "excess_rows": int(excess_mask.sum()),
+    }
+
+
+def aum_bridge_reconciliation(df: pd.DataFrame) -> dict:
+    """Reconcile latest-month end AUM to beginning AUM, net flows and investment/other changes."""
+    required = {
+        "begin_aum", "net_flow", "investment_pnl", "other_aum_adjustments", "end_aum"
+    }
+    missing = sorted(required.difference(df.columns))
+    valid = all(
+        column in df.columns and pd.to_numeric(df[column], errors="coerce").notna().any()
+        for column in required
+    )
+    if df.empty or not valid:
+        return {
+            "available": False, "missing_fields": missing,
+            "difference": np.nan, "observed_end_aum": np.nan,
+            "reconciled_end_aum": np.nan,
+        }
+
+    latest = pd.Timestamp(df["month"].max())
+    current = df[df["month"] == latest].copy()
+    numeric = {}
+    for column in required:
+        numeric[column] = pd.to_numeric(current[column], errors="coerce")
+    complete_mask = pd.concat(numeric, axis=1).notna().all(axis=1)
+    if not complete_mask.any():
+        return {
+            "available": False, "missing_fields": [],
+            "difference": np.nan, "observed_end_aum": np.nan,
+            "reconciled_end_aum": np.nan,
+        }
+
+    current = current.loc[complete_mask]
+    begin = float(pd.to_numeric(current["begin_aum"]).sum())
+    flow = float(pd.to_numeric(current["net_flow"]).sum())
+    pnl = float(pd.to_numeric(current["investment_pnl"]).sum())
+    other = float(pd.to_numeric(current["other_aum_adjustments"]).sum())
+    observed = float(pd.to_numeric(current["end_aum"]).sum())
+    reconciled = begin + flow + pnl + other
+    return {
+        "available": True, "missing_fields": [],
+        "begin_aum": begin, "net_flow": flow,
+        "investment_pnl": pnl, "other_aum_adjustments": other,
+        "observed_end_aum": observed,
+        "reconciled_end_aum": reconciled,
+        "difference": observed - reconciled,
+        "complete_rows": int(complete_mask.sum()),
+        "latest_month": latest,
+    }
+
 def scenario_reference(df: pd.DataFrame) -> dict:
     """Provide historical anchors and volatility for scenario assumptions; not a forecast."""
     if df.empty:
@@ -238,10 +362,13 @@ def management_metrics(df: pd.DataFrame) -> dict:
     )
     return {
         "top_bank": str(banks.index[0]) if len(banks) else "—",
+        "bank_count": int(banks.shape[0]),
         "top_bank_share": float(bank_shares.iloc[0]) if len(bank_shares) else 0.0,
         "top3_bank_share": float(bank_shares.head(3).sum()) if len(bank_shares) else 0.0,
         "bank_hhi": float((bank_shares ** 2).sum()),
+        "bank_concentration_informative": bool(len(banks) > 3),
         "top3_branch_share": float(branch_shares.head(3).sum()) if len(branch_shares) else 0.0,
+        "branch_concentration_informative": bool(len(branch_perf) > 3),
         "active_branch_count": int(len(branch_perf)),
         "average_sales_per_active_branch": (
             float(branch_perf.sales_amount.sum() / len(branch_perf)) if len(branch_perf) else 0.0
@@ -287,13 +414,13 @@ def management_watchlist(df: pd.DataFrame) -> pd.DataFrame:
             "拆解赎回集中银行、产品和客群，核实业绩、到期、资金用途和客户体验原因",
             "赎回率、净流入率、赎回集中度、大额赎回预警",
             "赎回额相对销售额偏高；阈值需结合业务品类校准")
-    if m["top3_bank_share"] >= 0.75:
+    if m["bank_concentration_informative"] and m["top3_bank_share"] >= 0.75:
         add("P1", "合作银行集中度",
-            f"前三家总行贡献 {m['top3_bank_share']:.1%} 销售",
+            f"前三家总行贡献 {m['top3_bank_share']:.1%} 销售（共 {m['bank_count']} 家总行）",
             "制定核心总行维护计划，同时培育第二梯队；核心行出现准入、费率或合作策略变化时准备替代方案",
             "前三家总行销售 / 净流入 / 保有占比，第二梯队贡献",
-            "少数渠道变化可能显著影响部门整体")
-    if m["top3_branch_share"] >= 0.30:
+            "至少4家总行时才启用前三家集中度规则，避免少量样本下指标恒等于100%")
+    if m["branch_concentration_informative"] and m["top3_branch_share"] >= 0.30:
         add("P2", "分支行贡献集中",
             f"前三家分支行贡献 {m['top3_branch_share']:.1%} 销售",
             "复盘头部分支行的客群、产品和人员打法，并检查其增长能否复制；避免业绩过度依赖个别网点",
