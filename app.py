@@ -1467,6 +1467,9 @@ with tab_history:
                     "net_flow_rate": "累计净流入率",
                 },
             )
+            bank_fig.update_traces(
+                hovertemplate="总行 %{y}<br>累计销售额 %{x:,.1f} 万元<extra></extra>"
+            )
             bank_fig.update_layout(
                 height=max(260, 55 * len(bank_perf)), margin=dict(t=10, l=10, r=65, b=10),
                 xaxis_tickformat=",.1f",
@@ -1482,7 +1485,10 @@ with tab_history:
                 type_mix, names="product_type", values="sales_wan", hole=0.58,
                 labels={"product_type": "产品类型", "sales_wan": "销售额（万元）"},
             )
-            type_fig.update_traces(textposition="inside", textinfo="label+percent")
+            type_fig.update_traces(
+                textposition="inside", textinfo="label+percent",
+                hovertemplate="%{label}<br>销售额 %{value:,.1f} 万元<br>占比 %{percent}<extra></extra>",
+            )
             type_fig.update_layout(height=330, margin=dict(t=10, l=10, r=10, b=10), showlegend=False)
             render_plotly_chart(type_fig, use_container_width=True)
 
@@ -1575,6 +1581,9 @@ with tab_history:
                     },
                     hover_data=["bank", "province", "branch", "net_flow", "latest_aum"],
                 )
+                bfig.update_traces(
+                    hovertemplate="%{y}<br>累计销售额 %{x:,.1f} 万元<extra></extra>"
+                )
                 bfig.update_layout(
                     height=440, margin=dict(t=10, l=10, r=15, b=10),
                     xaxis_tickformat=",.1f",
@@ -1604,6 +1613,9 @@ with tab_history:
                         product_mix, names="product_type", values="sales_wan", hole=0.5,
                         labels={"product_type": "产品类型", "sales_wan": "销售额（万元）"},
                     )
+                    mix_fig.update_traces(
+                        hovertemplate="%{label}<br>销售额 %{value:,.1f} 万元<br>占比 %{percent}<extra></extra>"
+                    )
                     render_plotly_chart(mix_fig, use_container_width=True)
             with c2:
                 branch_trend = monthly_trend(org_data)
@@ -1612,6 +1624,9 @@ with tab_history:
                     branch_trend, x="month", y="sales_wan", markers=True,
                     color_discrete_sequence=[COLOR_SCALE],
                     labels={"month": "月份", "sales_wan": "销售额（万元）"},
+                )
+                branch_line.update_traces(
+                    hovertemplate="%{x|%Y-%m}<br>销售额 %{y:,.1f} 万元<extra></extra>"
                 )
                 branch_line.update_layout(yaxis_tickformat=",.1f")
                 render_plotly_chart(branch_line, use_container_width=True)
@@ -1715,6 +1730,9 @@ with tab_product:
                 "net_flow_rate": "累计净流入率",
             },
             hover_data=["net_flow", "latest_aum", "branches"],
+        )
+        product_fig.update_traces(
+            hovertemplate="%{y}<br>累计销售额 %{x:,.1f} 万元<extra></extra>"
         )
         product_fig.update_layout(
             height=max(330, 42 * len(product_perf)), margin=dict(t=10, l=10, r=10, b=10),
@@ -2861,16 +2879,20 @@ with tab_strategy:
             if not net_flow_amount_mode else
             "当前最近12个月净流入为正，按净流入额年增速复合推演；仍需留意产品结构和市场变化。"
         )
-        proj_fig = scenario_interval_figure(
-            projection, "projected_net_flow", net_vol, "推演净流入额（万元）"
-        )
-        st.markdown("**净流入情景路径｜实线为基准，虚线为谨慎 / 乐观，点线为基准上下各 1 个历史波动标准差**")
-        render_plotly_chart(proj_fig, use_container_width=True)
-        sales_fig = scenario_interval_figure(
-            projection, "projected_sales", sales_vol, "推演销售额（万元）"
-        )
-        st.markdown("**销售额情景路径｜实线为基准，虚线为谨慎 / 乐观，点线为基准上下各 1 个历史波动标准差**")
-        render_plotly_chart(sales_fig, use_container_width=True)
+        with st.container(border=True):
+            proj_fig = scenario_interval_figure(
+                projection, "projected_net_flow", net_vol, "推演净流入额（万元）"
+            )
+            st.markdown("**净流入情景路径｜万元**")
+            st.caption("基准为实线；谨慎 / 乐观为虚线；上下点线为历史波动敏感性边界。")
+            render_plotly_chart(proj_fig, use_container_width=True)
+        with st.container(border=True):
+            sales_fig = scenario_interval_figure(
+                projection, "projected_sales", sales_vol, "推演销售额（万元）"
+            )
+            st.markdown("**销售额情景路径｜万元**")
+            st.caption("基准为实线；谨慎 / 乐观为虚线；上下点线为历史波动敏感性边界。")
+            render_plotly_chart(sales_fig, use_container_width=True)
         st.caption(
             "上下点线按最近12个月月度环比变化标准差构造，仅作为基准路径的敏感性边界；"
             "不是置信区间、预测误差区间或概率覆盖范围。"
