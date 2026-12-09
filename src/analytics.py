@@ -183,62 +183,116 @@ def infer_date_grain(df: pd.DataFrame) -> str:
 
 
 def exclude_incomplete_month(
-    df: pd.DataFrame, grain: str = "auto"
+    df: pd.DataFrame, grain: str = "auto", today: pd.Timestamp | str | None = None
 ) -> tuple[pd.DataFrame, dict]:
-    """Exclude the latest partial calendar month for daily data; monthly aggregates remain complete."""
+    """Conservatively exclude a partial latest month; explicit monthly mode can confirm a closed aggregate."""
     if df.empty:
         return df.copy(), {
             "grain": "monthly", "data_cutoff": None, "excluded_month": None,
-            "latest_complete_month": None,
+            "latest_complete_month": None, "excluded_month_calendar_days": None,
+            "excluded_month_total_days": None, "excluded_month_calendar_progress": None,
+            "exclusion_reason": None,
         }
-    selected_grain = infer_date_grain(df) if grain == "auto" else grain
+    is_auto = grain == "auto"
+    selected_grain = infer_date_grain(df) if is_auto else grain
     if selected_grain not in {"monthly", "daily"}:
         raise ValueError("grain must be auto, monthly or daily")
 
     date_col = "date" if "date" in df.columns else "month"
     cutoff = pd.to_datetime(df[date_col], errors="coerce").max()
     latest_month = pd.Timestamp(df["month"].max()).to_period("M").to_timestamp()
+    reference_date = pd.Timestamp.today().normalize() if today is None else pd.Timestamp(today).normalize()
     excluded_month = None
+    exclusion_reason = None
     filtered = df.copy()
-    if selected_grain == "daily" and pd.notna(cutoff):
+
+    if pd.notna(cutoff):
+        cutoff_day = pd.Timestamp(cutoff).normalize()
         month_end = latest_month + pd.offsets.MonthEnd(0)
-        if pd.Timestamp(cutoff).normalize() < month_end.normalize():
+        month_is_partial = cutoff_day < month_end.normalize()
+        current_month_is_ambiguous = (
+            is_auto
+            and latest_month.to_period("M") == reference_date.to_period("M")
+            and month_is_partial
+        )
+        if (selected_grain == "daily" and month_is_partial) or current_month_is_ambiguous:
             excluded_month = latest_month
+            exclusion_reason = (
+                "自动识别下当月月初日期无法证明整月已结账，按保守口径剔除"
+                if current_month_is_ambiguous
+                else "日度数据截止日早于月末，剔除未完整月份"
+            )
             filtered = filtered[filtered["month"] < latest_month].copy()
 
+    excluded_days = int(pd.Timestamp(cutoff).day) if excluded_month is not None and pd.notna(cutoff) else None
+    excluded_total_days = int((excluded_month + pd.offsets.MonthEnd(0)).day) if excluded_month is not None else None
+    calendar_progress = (
+        min(excluded_days / excluded_total_days, 1.0)
+        if excluded_days is not None and excluded_total_days else None
+    )
     complete_month = pd.Timestamp(filtered["month"].max()) if not filtered.empty else None
     return filtered, {
         "grain": selected_grain,
         "data_cutoff": pd.Timestamp(cutoff) if pd.notna(cutoff) else None,
         "excluded_month": excluded_month,
         "latest_complete_month": complete_month,
+        "excluded_month_calendar_days": excluded_days,
+        "excluded_month_total_days": excluded_total_days,
+        "excluded_month_calendar_progress": calendar_progress,
+        "exclusion_reason": exclusion_reason,
     }
 
 
 def duplicate_key_diagnostics(df: pd.DataFrame) -> dict:
-    """Check likely business-grain duplicates without collapsing customer-segment rows."""
+    """Separate exact duplicate rows from same-natural-key records needing review."""
     candidates = [
         "date", "transaction_id", "bank_id", "bank", "province", "branch_id", "branch",
         "product_id", "product", "customer_segment", "customer_age_band",
         "customer_asset_band", "risk_tolerance", "customer_source",
     ]
-    keys = [column for column in candidates if column in df.columns]
+    keys = []
+    normalized = df.copy()
+    for column in candidates:
+        if column not in normalized.columns:
+            continue
+        values = normalized[column]
+        if pd.api.types.is_object_dtype(values) or pd.api.types.is_string_dtype(values):
+            values = values.astype("string").str.strip().replace("", pd.NA)
+            normalized[column] = values
+        if values.notna().any():
+            keys.append(column)
+
+    exact_duplicated_mask = df.duplicated(keep=False) if not df.empty else pd.Series(dtype=bool)
+    exact_excess_mask = df.duplicated(keep="first") if not df.empty else pd.Series(dtype=bool)
     if df.empty or not keys:
         return {
             "key_columns": keys, "duplicate_key_count": 0,
-            "duplicate_rows": 0, "excess_rows": 0,
+            "duplicate_rows": int(exact_duplicated_mask.sum()),
+            "excess_rows": int(exact_excess_mask.sum()),
+            "exact_duplicate_rows": int(exact_duplicated_mask.sum()),
+            "exact_duplicate_excess_rows": int(exact_excess_mask.sum()),
+            "business_duplicate_rows": 0,
+            "business_duplicate_excess_rows": 0,
         }
-    duplicated_mask = df.duplicated(subset=keys, keep=False)
-    excess_mask = df.duplicated(subset=keys, keep="first")
+
+    business_duplicated_mask = normalized.duplicated(subset=keys, keep=False)
+    business_excess_mask = normalized.duplicated(subset=keys, keep="first")
     duplicate_keys = (
-        df.loc[duplicated_mask, keys].drop_duplicates().shape[0]
-        if duplicated_mask.any() else 0
+        normalized.loc[business_duplicated_mask, keys].drop_duplicates().shape[0]
+        if business_duplicated_mask.any() else 0
     )
+    exact_duplicate_rows = int(exact_duplicated_mask.sum())
+    exact_duplicate_excess_rows = int(exact_excess_mask.sum())
     return {
         "key_columns": keys,
         "duplicate_key_count": int(duplicate_keys),
-        "duplicate_rows": int(duplicated_mask.sum()),
-        "excess_rows": int(excess_mask.sum()),
+        # Backward-compatible duplicate_rows now means exact full-row duplicates only.
+        "duplicate_rows": exact_duplicate_rows,
+        "excess_rows": exact_duplicate_excess_rows,
+        "exact_duplicate_rows": exact_duplicate_rows,
+        "exact_duplicate_excess_rows": exact_duplicate_excess_rows,
+        "business_duplicate_rows": int(business_duplicated_mask.sum()),
+        "business_duplicate_excess_rows": int(business_excess_mask.sum()),
     }
 
 
@@ -400,6 +454,13 @@ def management_watchlist(df: pd.DataFrame) -> pd.DataFrame:
     m = management_metrics(df)
     if not m:
         return pd.DataFrame()
+    branch_performance = organization_performance(df).sort_values(
+        "sales_amount", ascending=False
+    )
+    branch_shares = (
+        branch_performance["sales_share"]
+        if not branch_performance.empty else pd.Series(dtype=float)
+    )
     items = []
 
     def add(priority, theme, finding, management_action, monitor, reason):
@@ -1131,7 +1192,7 @@ def opportunity_table(df: pd.DataFrame, dimension: str = "province") -> pd.DataF
         + OPPORTUNITY_WEIGHTS["momentum_score"] * out.momentum_score
         + OPPORTUNITY_WEIGHTS["flow_quality_score"] * out.flow_quality_score
         + OPPORTUNITY_WEIGHTS["coverage_gap_score"] * out.coverage_gap_score
-    ).round(1)
+    ).round(0)
     out["priority"] = np.select(
         [out.opportunity_score >= 70, out.opportunity_score >= 55],
         ["优先核查", "备选"], default="观察",
@@ -1151,7 +1212,7 @@ def opportunity_table(df: pd.DataFrame, dimension: str = "province") -> pd.DataF
     out["growth_data_status"] = np.where(
         out.prior_sales > 0, "具备前后12个月可比样本", "前12个月销售基数不足，动能分按中性值处理"
     )
-    out["score_method"] = "同组分位数评分；规模差距25% + 增长动能30% + 净流入质量30% + 覆盖差距15%"
+    out["score_method"] = "当前筛选同组分位数评分；规模差距25% + 增长动能30% + 净流入质量30% + 覆盖差距15%；不可跨期直接比较"
     out["limitations"] = "未纳入外部市场容量、客户资产、银行准入、实际可售网点、产品适配和资源成本"
     out["hard_gate_status"] = "待人工核验：产品可售、适当性、合规、银行准入及数据权限"
     return out.sort_values("opportunity_score", ascending=False).reset_index(drop=True)
