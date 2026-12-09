@@ -12,6 +12,7 @@ from src.analytics import (
     management_metrics,
     management_watchlist,
     opportunity_levers,
+    product_channel_fit,
     opportunity_table,
     organization_performance,
     scenario_projection,
@@ -109,6 +110,26 @@ def test_customer_dimensions_are_optional_and_aggregated():
     assert affluent.active_customer_count == 26
     assert affluent.customer_asset_aum == 340
 
+
+
+def test_product_channel_fit_signals_are_explicit_and_conservative():
+    clean = clean_demo()
+    result = product_channel_fit(clean)
+    assert not result.empty
+    expected = {
+        "bank", "product_type", "sales_amount", "sales_share_in_bank",
+        "net_flow_rate", "redemption_rate", "latest_aum",
+        "active_branch_count", "active_months", "operating_signal",
+        "suggested_action", "interpretation_boundary",
+    }
+    assert expected.issubset(result.columns)
+    assert result.sales_amount.sum() == pytest.approx(clean.sales_amount.sum())
+    assert result.sales_share_in_bank.dropna().between(0, 1).all()
+    assert result.interpretation_boundary.str.contains("不是客户需求").all()
+
+    short_sample = clean[clean.month == clean.month.max()]
+    short_result = product_channel_fit(short_sample)
+    assert short_result.operating_signal.eq("样本偏少｜暂不判断").all()
 
 def test_opportunity_score_weights_are_transparent_and_sum_to_one():
     clean = clean_demo()
