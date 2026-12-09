@@ -179,7 +179,7 @@ else:
     df = df_raw.copy()
 
 bank_list = sorted(df["bank"].dropna().astype(str).unique().tolist())
-selected_bank_global = st.sidebar.selectbox("總行范围", ["全部总行", *bank_list])
+selected_bank_global = st.sidebar.selectbox("总行范围", ["全部总行", *bank_list])
 if selected_bank_global != "全部总行":
     df = df[df["bank"].astype(str) == selected_bank_global].copy()
 
