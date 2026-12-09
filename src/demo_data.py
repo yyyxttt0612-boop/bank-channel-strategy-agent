@@ -18,11 +18,11 @@ def make_demo_data(months: int = 36, seed: int = 17) -> pd.DataFrame:
         ("示例宽基指数E", "指数", 0.62), ("示例养老目标F", "养老", 0.42),
     ]
     segments = ["高净值客户", "稳健配置客户", "成长型客户"]
-    dates = pd.date_range(
-        end=pd.Timestamp.today().to_period("M").to_timestamp(),
-        periods=months, freq="MS"
-    )
+    # Demo monthly summaries stop at the last completed month.
+    last_completed_month = pd.Timestamp.today().to_period("M").to_timestamp() - pd.DateOffset(months=1)
+    dates = pd.date_range(end=last_completed_month, periods=months, freq="MS")
     rows = []
+    ending_aum_by_product: dict[tuple[str, str, str, str], float] = {}
 
     for bank, cfg in banks.items():
         for province in cfg["regions"]:
@@ -52,7 +52,18 @@ def make_demo_data(months: int = 36, seed: int = 17) -> pd.DataFrame:
                         )
                         redemption = sales * redemption_rate
                         net_flow = sales - redemption
-                        aum = max(0.0, base * 9 * (1 + trend) ** idx * cycle + net_flow * 2.4)
+                        product_key = (bank, province, branch, product)
+                        begin_aum_total = ending_aum_by_product.get(product_key, base * 9)
+                        monthly_return = float(np.clip(rng.normal(0.003, 0.012), -0.05, 0.05))
+                        investment_pnl_total = begin_aum_total * monthly_return
+                        other_adjustments_total = max(
+                            0.0, -(begin_aum_total + net_flow + investment_pnl_total)
+                        )
+                        end_aum_total = (
+                            begin_aum_total + net_flow + investment_pnl_total
+                            + other_adjustments_total
+                        )
+                        ending_aum_by_product[product_key] = end_aum_total
 
                         if product_type in ("权益", "指数"):
                             sales_mix = np.array([0.28, 0.27, 0.45])
@@ -67,6 +78,14 @@ def make_demo_data(months: int = 36, seed: int = 17) -> pd.DataFrame:
                             customer_count = int(customer_counts[segment_index])
                             active_count = int(round(customer_count * (0.62 + 0.05 * segment_index)))
                             new_count = int(round(customer_count * 0.035))
+                            begin_aum_part = round(begin_aum_total * share, 2)
+                            net_flow_part = round(net_flow * share, 2)
+                            investment_pnl_part = round(investment_pnl_total * share, 2)
+                            other_adjustments_part = round(other_adjustments_total * share, 2)
+                            end_aum_part = round(
+                                begin_aum_part + net_flow_part
+                                + investment_pnl_part + other_adjustments_part, 2
+                            )
                             rows.append({
                                 "date": date,
                                 "month": date,
@@ -80,11 +99,14 @@ def make_demo_data(months: int = 36, seed: int = 17) -> pd.DataFrame:
                                 "customer_count": customer_count,
                                 "new_customer_count": new_count,
                                 "active_customer_count": active_count,
-                                "customer_asset_aum": round(aum * share, 2),
+                                "customer_asset_aum": end_aum_part,
                                 "sales_amount": round(sales * share, 2),
                                 "redemption_amount": round(redemption * share, 2),
-                                "net_flow": round(net_flow * share, 2),
-                                "end_aum": round(aum * share, 2),
+                                "net_flow": net_flow_part,
+                                "begin_aum": begin_aum_part,
+                                "investment_pnl": investment_pnl_part,
+                                "other_aum_adjustments": other_adjustments_part,
+                                "end_aum": end_aum_part,
                                 "data_status": "SYNTHETIC_DEMO",
                             })
     frame = pd.DataFrame(rows)
