@@ -2013,6 +2013,50 @@ with tab_strategy:
     st.caption("情景假设同时参考历史趋势、月度波动、渠道和产品集中度、客群 / 资源数据可得性及外部信号。未完成量化的外部事实不会直接改变增长参数。")
 
     years = st.slider("推演年数", 2, 3, 3, key="strategy_years")
+    base_sales = st.slider(
+        "基准增速｜销售年变化率",
+        -0.10, 0.20, base_sales_default, 0.01, key="base_sales",
+    )
+    advanced_defaults = {
+        "cautious_net": cautious_net_default,
+        "cautious_sales": cautious_sales_default,
+        "base_net": base_net_default,
+        "optimistic_net": optimistic_net_default,
+        "optimistic_sales": optimistic_sales_default,
+    }
+    advanced_custom_count = sum(
+        1 for key, default in advanced_defaults.items()
+        if key in st.session_state and not np.isclose(
+            float(st.session_state[key]), float(default), atol=1e-9
+        )
+    )
+    with st.expander(f"高级设置｜当前自定义 {advanced_custom_count}/5 项参数", expanded=False):
+        advanced_columns = st.columns(3)
+        with advanced_columns[0]:
+            cautious_net = st.slider(
+                f"谨慎｜{net_slider_label}", -0.30, 0.10,
+                cautious_net_default, 0.01, key="cautious_net",
+            )
+            cautious_sales = st.slider(
+                "谨慎｜销售年变化率", -0.30, 0.10,
+                cautious_sales_default, 0.01, key="cautious_sales",
+            )
+        with advanced_columns[1]:
+            base_net = st.slider(
+                f"基准｜{net_slider_label}", -0.10, 0.20,
+                base_net_default, 0.01, key="base_net",
+            )
+            st.caption("基准销售增速使用上方主控件；净流入假设留在高级设置。")
+        with advanced_columns[2]:
+            optimistic_net = st.slider(
+                f"乐观｜{net_slider_label}", 0.00, 0.35,
+                optimistic_net_default, 0.01, key="optimistic_net",
+            )
+            optimistic_sales = st.slider(
+                "乐观｜销售年变化率", 0.00, 0.35,
+                optimistic_sales_default, 0.01, key="optimistic_sales",
+            )
+
     base_columns = st.columns(3)
     with base_columns[0]:
         st.markdown("**谨慎情景｜防守与修复**")
@@ -2021,8 +2065,6 @@ with tab_strategy:
             f"{net_basis_evidence}。假设主要合作银行销售放缓、赎回压力抬升或产品优势减弱。"
         )
         st.write("策略：守住核心总行和存量保有；优先处理净流出、赎回和低效网点；控制未经验证的新区域和活动投入。")
-        cautious_net = st.slider(f"谨慎｜{net_slider_label}", -0.30, 0.10, cautious_net_default, 0.01, key="cautious_net")
-        cautious_sales = st.slider("谨慎｜销售年变化率", -0.30, 0.10, cautious_sales_default, 0.01, key="cautious_sales")
     with base_columns[1]:
         st.markdown("**基准情景｜结构优化与选择性增长**")
         st.write(
@@ -2030,8 +2072,6 @@ with tab_strategy:
             "假设外部环境不出现重大单边冲击，渠道准入和资源维持现状。"
         )
         st.write("策略：挑选增长、净流入质量较好的银行 / 区域 / 产品试点；同步补充客群分层和网点效率指标；按季度复盘后复制。")
-        base_net = st.slider(f"基准｜{net_slider_label}", -0.10, 0.20, base_net_default, 0.01, key="base_net")
-        base_sales = st.slider("基准｜销售年变化率", -0.10, 0.20, base_sales_default, 0.01, key="base_sales")
     with base_columns[2]:
         st.markdown("**乐观情景｜验证后扩张**")
         st.write(
@@ -2039,8 +2079,6 @@ with tab_strategy:
             f"{net_basis_evidence}。同时假设重点产品表现、银行合作意愿和客群转化均得到实际验证。"
         )
         st.write("策略：扩大通过准入与适当性审核的产品货架；复制高效网点和客群打法；增加资源必须与新增净流入、保有和客户质量挂钩。")
-        optimistic_net = st.slider(f"乐观｜{net_slider_label}", 0.00, 0.35, optimistic_net_default, 0.01, key="optimistic_net")
-        optimistic_sales = st.slider("乐观｜销售年变化率", 0.00, 0.35, optimistic_sales_default, 0.01, key="optimistic_sales")
 
     assumptions = {
         "谨慎": (cautious_net, cautious_sales),
@@ -2065,18 +2103,20 @@ with tab_strategy:
             if not net_flow_amount_mode else
             "当前最近12个月净流入为正，按净流入额年增速复合推演；仍需留意产品结构和市场变化。"
         )
-        proj_fig = px.line(
-            projection, x="year", y="projected_net_flow", color="scenario", markers=True,
-            labels={"year": "未来年份", "projected_net_flow": "推演净流入额", "scenario": "情景"},
+        proj_fig = scenario_interval_figure(
+            projection, "projected_net_flow", net_vol, "推演净流入额（亿元）"
         )
-        proj_fig.update_layout(height=330, margin=dict(t=10, l=10, r=10, b=10))
+        st.markdown("**净流入情景区间｜实线为基准，虚线为谨慎 / 乐观，浅色区域为基准路径 ±1 个历史波动标准差**")
         st.plotly_chart(proj_fig, use_container_width=True)
-        sales_fig = px.line(
-            projection, x="year", y="projected_sales", color="scenario", markers=True,
-            labels={"year": "未来年份", "projected_sales": "推演销售额", "scenario": "情景"},
+        sales_fig = scenario_interval_figure(
+            projection, "projected_sales", sales_vol, "推演销售额（亿元）"
         )
-        sales_fig.update_layout(height=300, margin=dict(t=10, l=10, r=10, b=10))
+        st.markdown("**销售额情景区间｜同一色系区分情景线型**")
         st.plotly_chart(sales_fig, use_container_width=True)
+        st.caption(
+            "浅色波动带按最近12个月月度环比变化标准差构造，是围绕基准算术路径的敏感性区间；"
+            "不是统计置信区间，也不是预测误差区间。"
+        )
         with st.expander("查看逐年推演、增长假设和外部调整拆解"):
             projection_view = projection.rename(columns={
                 "scenario": "情景", "year": "年份",
