@@ -1,3 +1,3 @@
-date,bank,branch,province,product,product_type,sales_amount,redemption_amount,net_flow,end_aum,customer_segment,customer_age_band,customer_asset_band,risk_tolerance,customer_source,customer_count,new_customer_count,active_customer_count,customer_asset_aum,channel_cost,activity_cost,sales_cost
-2026-01-01,示例银行A,江苏分行,江苏,示例纯债B,固收,100000,65000,35000,1200000,稳健配置客户,35-49岁,中等资产,稳健型,代发薪/存量,800,25,560,650000,12000,3000,2000
-2026-02-01,示例银行A,江苏分行,江苏,示例纯债B,固收,110000,70000,40000,1240000,稳健配置客户,35-49岁,中等资产,稳健型,代发薪/存量,820,28,580,670000,11000,2500,1800
+date,bank,bank_id,branch,branch_id,province,product,product_id,product_type,sales_amount,redemption_amount,net_flow,begin_aum,investment_pnl,other_aum_adjustments,end_aum,customer_segment,customer_age_band,customer_asset_band,risk_tolerance,customer_source,customer_count,new_customer_count,active_customer_count,customer_asset_aum,channel_cost,activity_cost,sales_cost,transaction_id
+2026-01-01,示例银行A,BANK_A,江苏分行,BRANCH_A1,江苏,示例纯债B,PROD_B,固收,100000,65000,35000,1150000,15000,0,1200000,稳健配置客户,35-49岁,中等资产,稳健型,代发薪/存量,800,25,560,650000,12000,3000,2000,
+2026-02-01,示例银行A,BANK_A,江苏分行,BRANCH_A1,江苏,示例纯债B,PROD_B,固收,110000,70000,40000,1200000,0,0,1240000,稳健配置客户,35-49岁,中等资产,稳健型,代发薪/存量,820,28,580,670000,11000,2500,1800,
