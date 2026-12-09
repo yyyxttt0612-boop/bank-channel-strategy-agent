@@ -1,2 +1,2 @@
 period_end,bank,bank_id,branch,branch_id,product,product_id,activity_id,cost_center,fund_channel_management_fee_income,distribution_commission_cost,channel_cost,activity_cost,sales_cost,staff_cost,staff_hours,allocation_method,allocation_basis,cost_record_id,source_updated_at
-2026-11-30,示例银行A,BANK_A,,,,,120000,10000,5000,3000,2000,4000,20,总行直接归属,财务成本中心,EXAMPLE-COST-001,2026-12-01
+2026-11-30,示例银行A,BANK_A,,,,,,,120000,10000,5000,3000,2000,4000,20,总行直接归属,财务成本中心,EXAMPLE-COST-001,2026-12-01
