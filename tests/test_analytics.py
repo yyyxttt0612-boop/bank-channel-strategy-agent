@@ -3,12 +3,18 @@ import pytest
 
 from src.analytics import (
     OPPORTUNITY_WEIGHTS,
+    compare_periods,
     create_labels,
+    customer_segment_performance,
     grouped_performance,
     kpi_summary,
+    latest_month_comparison,
+    management_watchlist,
+    opportunity_levers,
     opportunity_table,
     organization_performance,
     scenario_projection,
+    scenario_reference,
 )
 from src.data_io import validate_and_clean
 from src.demo_data import make_demo_data
@@ -49,7 +55,16 @@ def test_organization_hierarchy_keeps_branch_parent_context():
     assert clean["branch"].nunique() < expected_paths
 
 
-def test_profile_has_categorized_tags_and_peer_scores():
+def test_period_comparison_contains_mom_and_yoy_comparison_columns():
+    clean = clean_demo()
+    result = compare_periods(clean, clean.month.min(), clean.month.max())
+    assert set(["指标", "本期", "上期", "环比/较上期变化率", "去年同期", "同比变化率"]).issubset(result.columns)
+    assert set(result["指标"]) == {"销售额", "赎回额", "净流入", "期末保有"}
+    latest = latest_month_comparison(clean)
+    assert len(latest) == 4
+
+
+def test_profile_has_categorized_tags_and_explicit_product_mix_label():
     profiles = create_labels(clean_demo(), "province")
     expected = {
         "scale_tags", "growth_tags", "flow_quality_tags", "risk_tags",
@@ -58,10 +73,40 @@ def test_profile_has_categorized_tags_and_peer_scores():
         "diversification_score", "investment_return_available",
     }
     assert expected.issubset(profiles.columns)
+    assert not profiles.portfolio_tags.str.contains("结构特征一般").any()
     for col in ["scale_score", "growth_score", "flow_quality_score", "coverage_score",
                 "stability_score", "diversification_score"]:
         assert profiles[col].between(0, 100).all()
     assert profiles.investment_return_available.str.contains("未提供").all()
+
+
+def test_customer_dimensions_are_optional_and_aggregated():
+    raw = pd.DataFrame({
+        "日期": ["2026-01-01", "2026-01-01", "2026-02-01", "2026-02-01"],
+        "银行": ["演示银行"] * 4,
+        "分行": ["江苏分行"] * 4,
+        "省份": ["江苏"] * 4,
+        "产品": ["固收基金", "权益基金"] * 2,
+        "产品类型": ["固收", "权益"] * 2,
+        "销售额": [100, 50, 120, 60],
+        "赎回金额": [20, 10, 20, 15],
+        "期末保有": [500, 200, 550, 220],
+        "客群分层": ["高净值", "大众客群"] * 2,
+        "客户数": [30, 80, 35, 90],
+        "活跃客户数": [22, 60, 26, 66],
+        "客群保有": [300, 150, 340, 170],
+        "年龄段": ["50岁以上", "30-50岁"] * 2,
+    })
+    clean, errors = validate_and_clean(raw)
+    assert not errors
+    assert clean.customer_segment.nunique() == 2
+    result = customer_segment_performance(clean, "customer_segment")
+    assert set(result.customer_segment) == {"高净值", "大众客群"}
+    affluent = result[result.customer_segment == "高净值"].iloc[0]
+    # Latest per bank / branch / segment snapshot, not summing across products or months.
+    assert affluent.customer_count == 35
+    assert affluent.active_customer_count == 26
+    assert affluent.customer_asset_aum == 340
 
 
 def test_opportunity_score_weights_are_transparent_and_sum_to_one():
@@ -78,6 +123,31 @@ def test_opportunity_score_weights_are_transparent_and_sum_to_one():
     )
     assert opp.opportunity_score.tolist() == pytest.approx(recomputed.round(1).tolist())
     assert opp.peer_count.eq(len(opp)).all()
+
+
+def test_opportunity_levers_are_specific_and_include_gating_conditions():
+    clean = clean_demo()
+    levers = opportunity_levers(clean, "bank")
+    assert {"发力方向", "经营依据", "具体动作", "核心监控指标", "前置条件"}.issubset(levers.columns)
+    assert {"客群深耕（待补数据）", "渠道扩展与网点提效", "优化产品结构",
+            "提升留存与保有质量", "复制已验证增长"}.issubset(set(levers["发力方向"]))
+    assert levers["前置条件"].notna().all()
+
+
+def test_management_watchlist_prioritizes_attention_gaps():
+    clean = clean_demo()
+    watch = management_watchlist(clean)
+    assert {"优先级", "关注事项", "管理动作", "下期监控指标"}.issubset(watch.columns)
+    assert "客群数据缺口" in set(watch["关注事项"])
+    assert "资源投入产出不可衡量" in set(watch["关注事项"])
+
+
+def test_scenario_reference_exposes_historical_basis():
+    result = scenario_reference(clean_demo())
+    assert result["has_24m_comparison"]
+    assert result["months_in_recent_window"] == 12
+    assert "sales_yoy" in result
+    assert "sales_mom_volatility" in result
 
 
 def test_scenario_projection_rows():

@@ -1,10 +1,20 @@
-"""Explainable bank-channel analytics: history, profiles, opportunities and scenarios."""
+"""Explainable bank-channel analytics for management decisions."""
 from __future__ import annotations
 
 import numpy as np
 import pandas as pd
 
-ALLOWED_DIMENSIONS = {"bank", "branch", "province", "product", "product_type"}
+CUSTOMER_DIMENSIONS = {
+    "customer_segment", "customer_age_band", "customer_asset_band",
+    "risk_tolerance", "customer_source",
+}
+ALLOWED_DIMENSIONS = {
+    "bank", "branch", "province", "product", "product_type",
+    *CUSTOMER_DIMENSIONS,
+}
+CUSTOMER_COUNT_COLUMNS = [
+    "customer_count", "new_customer_count", "active_customer_count", "customer_asset_aum",
+]
 
 OPPORTUNITY_WEIGHTS = {
     "scale_gap_score": 0.25,
@@ -24,15 +34,19 @@ def _safe_div(a: float, b: float) -> float:
 
 
 def _org_keys(df: pd.DataFrame) -> list[str]:
-    """Use organization names and optional IDs to keep branch identities in context."""
     preferred = ["bank_id", "bank", "province", "branch_id", "branch"]
     return [c for c in preferred if c in df.columns]
+
+
+def _snapshot_keys(df: pd.DataFrame) -> list[str]:
+    customer_keys = [c for c in CUSTOMER_DIMENSIONS if c in df.columns]
+    return list(dict.fromkeys([*_org_keys(df), "product_id", "product", *customer_keys]))
 
 
 def _latest_aum_rows(df: pd.DataFrame) -> pd.DataFrame:
     if df.empty:
         return df.copy()
-    keys = [c for c in [*_org_keys(df), "product_id", "product"] if c in df.columns]
+    keys = [c for c in _snapshot_keys(df) if c in df.columns]
     if not keys:
         return df.sort_values("month").tail(1)
     return df.sort_values("month").groupby(keys, as_index=False, dropna=False).tail(1)
@@ -50,24 +64,205 @@ def _peer_score(values: pd.Series, reverse: bool = False) -> pd.Series:
     return score.reindex(values.index).fillna(50.0).clip(0, 100)
 
 
-def kpi_summary(df: pd.DataFrame) -> dict:
-    if df.empty:
-        return {
-            "sales": 0.0, "redemption": 0.0, "net_flow": 0.0, "aum": 0.0,
-            "branches": 0, "products": 0, "banks": 0,
-        }
-    latest_rows = _latest_aum_rows(df)
-    branch_keys = [c for c in ["bank_id", "bank", "province", "branch_id", "branch"] if c in df.columns]
+def _snapshot_aum(df: pd.DataFrame, as_of: pd.Timestamp) -> float:
+    eligible = df[df["month"] <= as_of].copy()
+    if eligible.empty:
+        return float("nan")
+    return float(_latest_aum_rows(eligible)["end_aum"].sum())
+
+
+def _period_value(df: pd.DataFrame, start: pd.Timestamp, end: pd.Timestamp) -> dict:
+    active = df[df["month"].between(start, end)]
     return {
-        "sales": float(df["sales_amount"].sum()),
-        "redemption": float(df["redemption_amount"].sum()),
-        "net_flow": float(df["net_flow"].sum()),
-        "aum": float(latest_rows["end_aum"].sum()),
-        "branches": int(df[branch_keys].drop_duplicates().shape[0]) if branch_keys else int(df["branch"].nunique()),
-        "products": int(df["product"].nunique()),
-        "banks": int(df[[c for c in ["bank_id", "bank"] if c in df.columns]].drop_duplicates().shape[0])
-        if "bank" in df.columns else 0,
+        "sales_amount": float(active.sales_amount.sum()),
+        "redemption_amount": float(active.redemption_amount.sum()),
+        "net_flow": float(active.net_flow.sum()),
+        "end_aum": _snapshot_aum(df, end),
+        "months": int(active.month.nunique()),
     }
+
+
+def compare_periods(
+    df: pd.DataFrame,
+    start_date: str | pd.Timestamp | None = None,
+    end_date: str | pd.Timestamp | None = None,
+) -> pd.DataFrame:
+    """Compare a selected window with the preceding equal-length window and same window last year."""
+    if df.empty:
+        return pd.DataFrame()
+    start = pd.Timestamp(start_date or df.month.min()).to_period("M").to_timestamp()
+    end = pd.Timestamp(end_date or df.month.max()).to_period("M").to_timestamp()
+    if end < start:
+        raise ValueError("end_date must not be earlier than start_date")
+    month_count = (end.year - start.year) * 12 + end.month - start.month + 1
+    prior_end = start - pd.DateOffset(months=1)
+    prior_start = start - pd.DateOffset(months=month_count)
+    year_start = start - pd.DateOffset(years=1)
+    year_end = end - pd.DateOffset(years=1)
+    current = _period_value(df, start, end)
+    prior = _period_value(df, prior_start, prior_end)
+    year = _period_value(df, year_start, year_end)
+
+    rows = []
+    labels = {
+        "sales_amount": "销售额",
+        "redemption_amount": "赎回额",
+        "net_flow": "净流入",
+        "end_aum": "期末保有",
+    }
+    for key, label in labels.items():
+        now, p, y = current[key], prior[key], year[key]
+        period_delta = now - p if pd.notna(now) and pd.notna(p) else np.nan
+        yoy_delta = now - y if pd.notna(now) and pd.notna(y) else np.nan
+        rows.append({
+            "指标": label,
+            "本期": now,
+            "上期": p,
+            "环比/较上期变化": period_delta,
+            "环比/较上期变化率": period_delta / abs(p) if pd.notna(period_delta) and pd.notna(p) and p != 0 else np.nan,
+            "去年同期": y,
+            "同比变化": yoy_delta,
+            "同比变化率": yoy_delta / abs(y) if pd.notna(yoy_delta) and pd.notna(y) and y != 0 else np.nan,
+        })
+    result = pd.DataFrame(rows)
+    result.attrs["current_months"] = current["months"]
+    result.attrs["prior_months"] = prior["months"]
+    result.attrs["year_months"] = year["months"]
+    result.attrs["current_start"] = start
+    result.attrs["current_end"] = end
+    return result
+
+
+def latest_month_comparison(df: pd.DataFrame) -> pd.DataFrame:
+    """Compare the latest available month with previous month and same month last year."""
+    if df.empty:
+        return pd.DataFrame()
+    latest = pd.Timestamp(df.month.max()).to_period("M").to_timestamp()
+    result = compare_periods(df, latest, latest)
+    if result.empty:
+        return result
+    result.attrs["latest_month"] = latest
+    return result
+
+
+def scenario_reference(df: pd.DataFrame) -> dict:
+    """Provide historical anchors and volatility for scenario assumptions; not a forecast."""
+    if df.empty:
+        return {}
+    month = pd.Timestamp(df.month.max()).to_period("M").to_timestamp()
+    cur_start = month - pd.DateOffset(months=11)
+    prev_start = cur_start - pd.DateOffset(months=12)
+    cur = df[df.month.between(cur_start, month)]
+    prev = df[df.month.between(prev_start, cur_start - pd.DateOffset(months=1))]
+    monthly = df.groupby("month", as_index=False).agg(
+        sales=("sales_amount", "sum"), net_flow=("net_flow", "sum")
+    ).sort_values("month")
+    recent_monthly = monthly.tail(12).copy()
+    sales_mom = recent_monthly.sales.pct_change().replace([np.inf, -np.inf], np.nan).dropna()
+    net_mom = recent_monthly.net_flow.pct_change().replace([np.inf, -np.inf], np.nan).dropna()
+    cur_sales = float(cur.sales_amount.sum())
+    prev_sales = float(prev.sales_amount.sum())
+    cur_net = float(cur.net_flow.sum())
+    prev_net = float(prev.net_flow.sum())
+    return {
+        "latest_month": month,
+        "months_in_recent_window": int(cur.month.nunique()),
+        "recent_12m_sales": cur_sales,
+        "prior_12m_sales": prev_sales,
+        "recent_12m_net_flow": cur_net,
+        "prior_12m_net_flow": prev_net,
+        "sales_yoy": cur_sales / prev_sales - 1 if prev_sales > 0 else np.nan,
+        "net_flow_yoy": cur_net / abs(prev_net) - 1 if prev_net > 0 else np.nan,
+        "recent_12m_net_flow_rate": cur_net / cur_sales if cur_sales > 0 else np.nan,
+        "sales_mom_volatility": float(sales_mom.std()) if len(sales_mom) > 1 else np.nan,
+        "net_flow_mom_volatility": float(net_mom.std()) if len(net_mom) > 1 else np.nan,
+        "monthly_sales_mom_mean": float(sales_mom.mean()) if len(sales_mom) else np.nan,
+        "monthly_net_flow_mom_mean": float(net_mom.mean()) if len(net_mom) else np.nan,
+        "has_24m_comparison": prev.month.nunique() >= 12,
+    }
+
+
+def management_metrics(df: pd.DataFrame) -> dict:
+    """Concentration, quality and capability indicators for a time-poor manager."""
+    if df.empty:
+        return {}
+    banks = df.groupby("bank", dropna=False).sales_amount.sum().sort_values(ascending=False)
+    total_sales = float(df.sales_amount.sum())
+    bank_shares = banks / total_sales if total_sales else banks * 0
+    product_mix = df.groupby("product_type", dropna=False).sales_amount.sum()
+    product_share = product_mix / float(product_mix.sum()) if float(product_mix.sum()) else product_mix * 0
+    top_branches = organization_performance(df).sort_values("sales_amount", ascending=False)
+    branch_shares = top_branches.sales_share if not top_branches.empty else pd.Series(dtype=float)
+    recent_month = pd.Timestamp(df.month.max()).to_period("M").to_timestamp()
+    recent = df[df.month == recent_month]
+    prev = df[df.month == recent_month - pd.DateOffset(months=1)]
+    recent_sales, prev_sales = float(recent.sales_amount.sum()), float(prev.sales_amount.sum())
+    customer_fields_present = [c for c in CUSTOMER_DIMENSIONS if c in df.columns and df[c].notna().any()]
+    return {
+        "top_bank": str(banks.index[0]) if len(banks) else "—",
+        "top_bank_share": float(bank_shares.iloc[0]) if len(bank_shares) else 0.0,
+        "top3_bank_share": float(bank_shares.head(3).sum()) if len(bank_shares) else 0.0,
+        "bank_hhi": float((bank_shares ** 2).sum()),
+        "top3_branch_share": float(branch_shares.head(3).sum()) if len(branch_shares) else 0.0,
+        "product_hhi": float((product_share ** 2).sum()),
+        "top_product_share": float(product_share.max()) if len(product_share) else 0.0,
+        "net_flow_rate": _safe_div(float(df.net_flow.sum()), total_sales),
+        "redemption_rate": _safe_div(float(df.redemption_amount.sum()), total_sales),
+        "latest_month": recent_month,
+        "latest_month_sales": recent_sales,
+        "previous_month_sales": prev_sales,
+        "latest_month_mom": recent_sales / prev_sales - 1 if prev_sales > 0 else np.nan,
+        "customer_fields_present": customer_fields_present,
+        "customer_count_available": "customer_count" in df.columns and df["customer_count"].notna().any(),
+        "resource_cost_available": any(c in df.columns for c in ["channel_cost", "activity_cost", "sales_cost"]),
+    }
+
+
+def management_watchlist(df: pd.DataFrame) -> pd.DataFrame:
+    """Rank a small number of management attention items, not a generic KPI dump."""
+    m = management_metrics(df)
+    if not m:
+        return pd.DataFrame()
+    items = []
+
+    def add(priority, theme, finding, management_action, monitor, reason):
+        items.append({
+            "优先级": priority, "关注事项": theme, "当前信号": finding,
+            "管理动作": management_action, "下期监控指标": monitor, "判断依据": reason,
+        })
+
+    if m["net_flow_rate"] < 0:
+        add("P1", "资金留存与赎回", f"全样本净流入率为 {m['net_flow_rate']:.1%}",
+            "按总行和产品拆解净流出来源，优先安排存量客户陪伴和赎回原因回访",
+            "净流入率、赎回率、期末保有变化", "累计净流入为负，销售规模不能代表保有质量")
+    if m["top3_bank_share"] >= 0.75:
+        add("P1", "合作银行集中度", f"前三家总行贡献 {m['top3_bank_share']:.1%} 销售",
+            "制定核心总行维护计划，同时建立第二梯队银行培育清单",
+            "前三家总行销售占比、净流入占比、保有占比", "单一或少数渠道变化可能显著影响部门整体")
+    if m["product_hhi"] >= 0.35 or m["top_product_share"] >= 0.60:
+        add("P2", "产品结构集中", f"产品类型 HHI={m['product_hhi']:.2f}，最大类型占比 {m['top_product_share']:.1%}",
+            "检查集中原因、银行准入和客户需求，确定是否需要补齐产品梯队",
+            "产品类型销售份额、净流入份额、可售产品覆盖", "集中度高会提高对单一产品类型的依赖")
+    if pd.notna(m["latest_month_mom"]) and m["latest_month_mom"] <= -0.15:
+        add("P1", "最新月销售下滑", f"最新月份销售环比下降 {m['latest_month_mom']:.1%}",
+            "拆分银行、分支行、产品与活动，判断季节性、基数和异常流失",
+            "销售环比、同月同比、重点机构贡献", "最新月销售显著低于上月")
+    if not m["customer_fields_present"]:
+        add("P2", "客群数据缺口", "当前经营数据没有客群分类字段",
+            "补充经授权的聚合客群规模、资产分层、风险偏好和客户来源数据",
+            "客群数、客群保有、客群净流入、分层转化", "缺少客群维度，无法验证客群深耕机会")
+    if not m["resource_cost_available"]:
+        add("P2", "资源投入产出不可衡量", "未提供渠道费用、活动成本或人力投入字段",
+            "先在重点试点记录活动费用、渠道费用和团队投入，再计算单位成本产出",
+            "单位获客成本、单位净流入成本、投入产出比", "仅凭销售额无法判断渠道经营利润和资源效率")
+    if not items:
+        add("P2", "保持经营质量", "当前规则未触发明显集中或净流出预警",
+            "按月复盘销售、净流入、保有、产品与客群结构，不以单月冲量代替持续经营",
+            "同比、环比、净流入率、重点对象执行进度", "规则未触发不代表没有潜在风险")
+    priority_rank = {"P1": 0, "P2": 1, "P3": 2}
+    return pd.DataFrame(items).assign(_rank=lambda x: x["优先级"].map(priority_rank)).sort_values(
+        ["_rank", "关注事项"]
+    ).drop(columns="_rank").reset_index(drop=True)
 
 
 def monthly_trend(df: pd.DataFrame, group: str | None = None) -> pd.DataFrame:
@@ -106,6 +301,32 @@ def grouped_performance(df: pd.DataFrame, dimension: str) -> pd.DataFrame:
     out["net_flow_rate"] = out.apply(lambda r: _safe_div(r.net_flow, r.sales_amount), axis=1)
     out["net_retention_proxy"] = out["net_flow_rate"]
     return out.sort_values("sales_amount", ascending=False).reset_index(drop=True)
+
+
+def customer_segment_performance(df: pd.DataFrame, dimension: str = "customer_segment") -> pd.DataFrame:
+    """Aggregate segment sales and the latest de-duplicated customer snapshot when present."""
+    _check_dimension(dimension)
+    if dimension not in df.columns or df[dimension].notna().sum() == 0:
+        return pd.DataFrame()
+    grouped = df.dropna(subset=[dimension]).groupby(dimension, as_index=False, dropna=False).agg(
+        sales_amount=("sales_amount", "sum"),
+        redemption_amount=("redemption_amount", "sum"),
+        net_flow=("net_flow", "sum"),
+        products=("product", "nunique"),
+    )
+    total = float(grouped.sales_amount.sum())
+    grouped["sales_share"] = grouped.sales_amount / total if total else 0.0
+    grouped["net_flow_rate"] = np.where(grouped.sales_amount > 0, grouped.net_flow / grouped.sales_amount, np.nan)
+
+    snapshot_cols = [c for c in CUSTOMER_COUNT_COLUMNS if c in df.columns]
+    if snapshot_cols:
+        org = _org_keys(df)
+        keys = list(dict.fromkeys(["month", *org, dimension]))
+        monthly = df.dropna(subset=[dimension]).groupby(keys, as_index=False, dropna=False)[snapshot_cols].max()
+        latest = monthly.sort_values("month").groupby([*org, dimension], as_index=False, dropna=False).tail(1)
+        counts = latest.groupby(dimension, as_index=False, dropna=False)[snapshot_cols].sum(min_count=1)
+        grouped = grouped.merge(counts, on=dimension, how="left")
+    return grouped.sort_values("sales_amount", ascending=False).reset_index(drop=True)
 
 
 def organization_performance(df: pd.DataFrame) -> pd.DataFrame:
@@ -178,6 +399,7 @@ def growth_table(df: pd.DataFrame, dimension: str, periods: int = 12) -> pd.Data
 
 def create_labels(df: pd.DataFrame, dimension: str = "province") -> pd.DataFrame:
     """Create categorized, evidence-backed descriptive tags; not causal or permanent traits."""
+    _check_dimension(dimension)
     perf = grouped_performance(df, dimension)
     if perf.empty:
         return perf
@@ -200,6 +422,7 @@ def create_labels(df: pd.DataFrame, dimension: str = "province") -> pd.DataFrame
     concentration = mix.groupby(dimension, dropna=False).agg(
         product_hhi=("hhi_piece", "sum"),
         top_product_type_share=("mix_share", "max"),
+        product_type_count=("product_type", "nunique"),
     ).reset_index()
     perf = perf.merge(concentration, on=dimension, how="left")
 
@@ -250,7 +473,7 @@ def create_labels(df: pd.DataFrame, dimension: str = "province") -> pd.DataFrame
             risk_tags.append("赎回压力偏高")
         if pd.notna(row.sales_volatility) and row.sales_volatility >= high_volatility and high_volatility < float("inf"):
             risk_tags.append("销售波动偏高")
-        if pd.notna(row.product_hhi) and row.product_hhi >= 0.35:
+        if pd.notna(row.product_hhi) and (row.product_hhi >= 0.35 or row.top_product_type_share >= 0.60):
             risk_tags.append("产品结构集中")
 
         if row.branches >= high_coverage:
@@ -258,15 +481,20 @@ def create_labels(df: pd.DataFrame, dimension: str = "province") -> pd.DataFrame
         elif row.branches <= float(perf.branches.median()):
             coverage_tags.append("覆盖网点相对较少")
 
-        if pd.notna(row.top_product_type_share) and row.top_product_type_share >= 0.60:
-            portfolio_tags.append("单一产品类型占比较高")
-        elif pd.notna(row.product_hhi) and row.product_hhi < 0.25:
-            portfolio_tags.append("产品类型相对分散")
+        hhi = float(row.product_hhi) if pd.notna(row.product_hhi) else np.nan
+        top_share = float(row.top_product_type_share) if pd.notna(row.top_product_type_share) else np.nan
+        type_count = int(row.product_type_count) if pd.notna(row.product_type_count) else 0
+        if pd.isna(hhi):
+            portfolio_tags.append("产品结构数据不足")
+        elif hhi >= 0.35 or top_share >= 0.60:
+            portfolio_tags.append(f"产品类型集中（HHI={hhi:.2f}，最大类型占比={top_share:.1%}）")
+        elif hhi <= 0.25 and type_count >= 3:
+            portfolio_tags.append(f"产品类型较分散（HHI={hhi:.2f}，覆盖{type_count}类）")
+        else:
+            portfolio_tags.append(f"产品类型集中度适中（HHI={hhi:.2f}，覆盖{type_count}类）")
 
         if not risk_tags:
             risk_tags.append("未触发当前规则预警")
-        if not portfolio_tags:
-            portfolio_tags.append("结构特征一般")
 
         rows.append({
             "scale_tags": " / ".join(scale_tags) or "待观察",
@@ -291,28 +519,17 @@ def create_labels(df: pd.DataFrame, dimension: str = "province") -> pd.DataFrame
     perf["sample_months"] = int(df.month.nunique())
     perf["sample_rows"] = len(df)
     perf["investment_return_available"] = "否：当前未提供基金收益率/客户持有收益字段"
+
+    if dimension in CUSTOMER_DIMENSIONS:
+        customer = customer_segment_performance(df, dimension)
+        if not customer.empty and "customer_count" in customer.columns:
+            perf = perf.merge(customer[[dimension, "customer_count"]], on=dimension, how="left")
+
     return perf.sort_values("sales_amount", ascending=False).reset_index(drop=True)
 
 
-def _opportunity_reason(row: pd.Series) -> str:
-    reasons = []
-    if row.scale_gap_score >= 60:
-        reasons.append("销售体量低于同组较多，属于待核查的覆盖/规模差距，不等于市场容量")
-    if row.momentum_score >= 65:
-        reasons.append("近12个月销售增长在同组较靠前")
-    elif row.momentum_score <= 35:
-        reasons.append("近12个月销售动能偏弱")
-    if row.flow_quality_score >= 65:
-        reasons.append("近12个月净流入率在同组较好")
-    elif row.flow_quality_score <= 35:
-        reasons.append("近12个月净流入质量偏弱")
-    if row.coverage_gap_score >= 60:
-        reasons.append("现有分支覆盖相对较少，需核实可触达网点")
-    return "；".join(reasons) if reasons else "结合准入、客群、渠道策略与资源成本进一步核验"
-
-
 def opportunity_table(df: pd.DataFrame, dimension: str = "province") -> pd.DataFrame:
-    """Peer-relative opportunity triage, not addressable market or revenue potential."""
+    """Peer-relative screening score; not addressable market or revenue potential."""
     _check_dimension(dimension)
     perf = grouped_performance(df, dimension)
     if perf.empty:
@@ -322,7 +539,6 @@ def opportunity_table(df: pd.DataFrame, dimension: str = "province") -> pd.DataF
         growth[[dimension, "sales_growth", "net_flow_change", "net_flow_rate_12m", "current_sales", "prior_sales"]],
         on=dimension, how="left",
     )
-
     out["scale_gap_score"] = _peer_score(out.sales_amount, reverse=True)
     out["momentum_score"] = _peer_score(out.sales_growth)
     out["flow_quality_score"] = _peer_score(out.net_flow_rate_12m)
@@ -337,7 +553,17 @@ def opportunity_table(df: pd.DataFrame, dimension: str = "province") -> pd.DataF
         [out.opportunity_score >= 70, out.opportunity_score >= 55],
         ["优先核查", "备选"], default="观察",
     )
-    out["interpretation"] = out.apply(_opportunity_reason, axis=1)
+    out["interpretation"] = out.apply(
+        lambda row: "；".join([
+            reason for condition, reason in [
+                (row.scale_gap_score >= 60, "销售规模差距较大，需要与可售网点和客群容量核对"),
+                (row.momentum_score >= 65, "近期销售动能处于同组较高分位"),
+                (row.flow_quality_score >= 65, "近期净流入质量处于同组较高分位"),
+                (row.coverage_gap_score >= 60, "实际有销售的分支机构覆盖偏少"),
+            ] if condition
+        ]) or "结合准入、客群、渠道策略与资源成本进一步核验",
+        axis=1,
+    )
     out["peer_count"] = len(out)
     out["growth_data_status"] = np.where(
         out.prior_sales > 0, "具备前后12个月可比样本", "前12个月销售基数不足，动能分按中性值处理"
@@ -365,7 +591,7 @@ def scenario_projection(
     base_net, base_sales = float(monthly.net_flow.sum()), float(monthly.sales.sum())
     base_months = int(monthly.month.nunique())
     scenarios = assumptions or {
-        "谨慎": (0.00, 0.00), "基准": (0.05, 0.04), "乐观": (0.12, 0.09)
+        "谨慎": (-0.05, -0.04), "基准": (0.03, 0.03), "乐观": (0.10, 0.08)
     }
     impacts = external_adjustments or {}
     rows = []
