@@ -2186,7 +2186,33 @@ with tab_opportunity:
                     if name in roi_lookup.index else "未匹配"
                 )
             )
-        compact_dataframe(focus_view, use_container_width=True, hide_index=True)
+        for _, focus_item in focus_view.iterrows():
+            with st.container(border=True):
+                st.markdown(
+                    f"**{focus_item['经营对象']}**  ·  {focus_item['核查优先级']}"
+                )
+                detail_cols = st.columns(2)
+                detail_cols[0].caption("主要经营信号")
+                detail_cols[0].write(focus_item["主要经营信号"])
+                detail_cols[1].caption("优先发力方向")
+                detail_cols[1].write(focus_item["优先发力方向"])
+                st.caption(f"建议先做：{focus_item['建议先做什么']}")
+                if "渠道 ROI（费用样本）" in focus_item.index:
+                    st.caption(
+                        f"独立渠道 ROI：{focus_item['渠道 ROI（费用样本）']}  ｜  "
+                        f"渠道净贡献：{focus_item['渠道净贡献']}"
+                    )
+        with st.expander("查看优先核查对象横向明细 / 下载"):
+            compact_dataframe(
+                focus_view[["经营对象", "核查优先级", "优先发力方向"]],
+                primary_columns=["经营对象", "核查优先级", "优先发力方向"],
+                use_container_width=True, hide_index=True,
+            )
+            st.download_button(
+                "下载优先核查对象明细",
+                focus_view.to_csv(index=False).encode("utf-8-sig"),
+                file_name="growth_priority_focus.csv", mime="text/csv",
+            )
         st.caption(
             "按当前样本内的相对评分排序，只用于确定先核查谁；建议动作结合对象自身信号排序。"
             "这不是外部市场潜力排名，也不代表自动批准资源投入。"
@@ -2431,29 +2457,50 @@ with tab_strategy:
     product_types = list(dict.fromkeys(
         ["全部产品", *sorted(df["product_type"].dropna().astype(str).unique().tolist()), *current_scopes]
     ))
+    primary_signal_columns = [
+        "publish_date", "effective_date", "signal_category",
+        "signal_summary", "product_type_scope", "verification_status", "source_url",
+    ]
     signal_config = {
-        "publish_date": st.column_config.DateColumn("发布日期", format="YYYY-MM-DD"),
-        "effective_date": st.column_config.DateColumn("生效 / 观察日期", format="YYYY-MM-DD"),
+        "publish_date": st.column_config.DateColumn("发布日期", format="YYYY-MM-DD", width="small"),
+        "effective_date": st.column_config.DateColumn("生效 / 观察日", format="YYYY-MM-DD", width="small"),
         "signal_category": st.column_config.SelectboxColumn(
-            "信号类别", options=["政策监管", "宏观经济", "权益市场", "债券利率", "银行经营", "客户需求", "竞争格局"]
+            "信号类别", options=["政策监管", "宏观经济", "权益市场", "债券利率", "银行经营", "客户需求", "竞争格局"],
+            width="small",
         ),
-        "signal_summary": st.column_config.TextColumn("变化摘要"),
-        "product_type_scope": st.column_config.SelectboxColumn("影响产品类型", options=product_types),
-        "source_url": st.column_config.TextColumn("来源链接"),
+        "signal_summary": st.column_config.TextColumn("变化摘要", width="medium"),
+        "product_type_scope": st.column_config.SelectboxColumn("影响产品", options=product_types, width="small"),
         "verification_status": st.column_config.SelectboxColumn(
             "核验状态",
             options=["待核验", "来源已核验，影响待量化", "已核验并量化"],
-            default="待核验",
+            default="待核验", width="medium",
         ),
+        "source_url": st.column_config.TextColumn("来源链接", width="medium"),
     }
-    for col in [c for c in SIGNAL_COLUMNS if c.endswith("_pp")]:
-        signal_config[col] = st.column_config.NumberColumn(
-            col, help="请输入对年增长率的影响，单位为百分点；正数上调，负数下调。", format="%.2f"
+    edited_signals = signal_data.copy()
+    with st.expander("外部信号事实表｜7个核心字段", expanded=True):
+        primary_edited = st.data_editor(
+            signal_data[primary_signal_columns],
+            column_config=signal_config, num_rows="fixed",
+            use_container_width=True, hide_index=True, key="external_signal_editor",
         )
-    edited_signals = st.data_editor(
-        signal_data, column_config=signal_config, num_rows="dynamic",
-        use_container_width=True, hide_index=True, key="external_signal_editor",
-    )
+    edited_signals[primary_signal_columns] = primary_edited[primary_signal_columns]
+    impact_columns = [column for column in SIGNAL_COLUMNS if column.endswith("_pp")]
+    impact_config = {
+        column: st.column_config.NumberColumn(
+            column, width="small",
+            help="对年增长率的影响，单位百分点；正数上调，负数下调。",
+            format="%.2f",
+        )
+        for column in impact_columns
+    }
+    with st.expander("外部影响量化参数｜谨慎 / 基准 / 乐观", expanded=False):
+        impacts_edited = st.data_editor(
+            signal_data[impact_columns], column_config=impact_config,
+            num_rows="fixed", use_container_width=True, hide_index=True,
+            key="external_signal_impacts_editor",
+        )
+    edited_signals[impact_columns] = impacts_edited[impact_columns]
     signal_template_bytes = SIGNAL_TEMPLATE.to_csv(index=False).encode("utf-8-sig")
     st.download_button(
         "下载外部环境信号模板 CSV", signal_template_bytes,
@@ -2737,7 +2784,15 @@ with tab_strategy:
          "第二年｜修复": "复制高质量增长组合；推进总行级联合经营、特色客群服务和分支行覆盖",
          "第三年｜重配": "固化重点银行战略合作机制；建设持续客群运营、投研陪伴和产品组合能力"},
     ])
-    compact_dataframe(strategy_plan, use_container_width=True, hide_index=True)
+    with st.expander("三年战略路线图｜按情景查看", expanded=False):
+        for _, scenario_row in strategy_plan.iterrows():
+            st.markdown(f"**{scenario_row['情景']}情景**")
+            year_cols = st.columns(3)
+            for year_col, year_label in zip(
+                year_cols, ["第一年｜稳住", "第二年｜修复", "第三年｜重配"]
+            ):
+                year_col.caption(year_label)
+                year_col.write(scenario_row[year_label])
 
     st.markdown("#### 战略发力矩阵｜按经营抓手拆解")
     strategy_pillars = pd.DataFrame([
@@ -2777,7 +2832,14 @@ with tab_strategy:
             "复盘指标": "渠道 / 活动费用、投入工时、单位获客成本、单位净流入成本、合规事件",
         },
     ])
-    compact_dataframe(strategy_pillars, use_container_width=True, hide_index=True)
+    with st.expander("五项战略发力矩阵｜按经营抓手查看", expanded=False):
+        for _, pillar in strategy_pillars.iterrows():
+            with st.container(border=True):
+                st.markdown(f"**{pillar['经营抓手']}**")
+                st.write(f"谨慎：{pillar['谨慎情景']}")
+                st.write(f"基准：{pillar['基准情景']}")
+                st.write(f"乐观：{pillar['乐观情景']}")
+                st.caption(f"复盘指标：{pillar['复盘指标']}")
 
     st.markdown("#### 第五步｜回接前置机会与执行优先级")
     strategy_dimension_label = st.selectbox(
