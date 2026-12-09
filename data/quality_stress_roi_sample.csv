@@ -1,0 +1,3 @@
+period_end,bank,bank_id,fund_channel_management_fee_income,distribution_commission_cost,channel_cost,activity_cost,sales_cost,staff_cost,staff_hours,allocation_method,allocation_basis,cost_record_id
+2026-11-30,压力测试银行A,BANK_A,120000,10000,5000,3000,2000,4000,20,总行直接归属,财务成本中心,STRESS-COST-001
+2026-11-30,压力测试银行B,BANK_B,90000,8000,4000,2000,1500,3500,18,总行直接归属,财务成本中心,STRESS-COST-001
