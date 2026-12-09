@@ -1116,13 +1116,28 @@ with tab_product:
             "active_months": "有销售月份数", "operating_signal": "经营信号",
             "suggested_action": "建议核查动作",
         })
-        for col in ["本行销售占比", "组合净流入率", "组合赎回率"]:
-            fit_view[col] = fit_view[col].map(
-                lambda value: f"{value:.1%}" if pd.notna(value) else "样本不足"
-            )
         fit_view["累计销售额"] = fit_view["累计销售额"].map(money)
         fit_view["最新期末保有"] = fit_view["最新期末保有"].map(money)
-        st.dataframe(fit_view, use_container_width=True, hide_index=True)
+        fit_default_columns = [
+            "合作总行", "产品类型", "累计销售额", "本行销售占比", "组合净流入率"
+        ]
+        fit_default = fit_view[fit_default_columns].style.format({
+            "本行销售占比": lambda value: f"{value:.1%}" if pd.notna(value) else "样本不足",
+            "组合净流入率": lambda value: f"{value:.1%}" if pd.notna(value) else "样本不足",
+        }).bar(
+            subset=["本行销售占比"], color=COLOR_SCALE, vmin=0, vmax=1,
+        ).bar(
+            subset=["组合净流入率"],
+            color=[COLOR_WARNING, COLOR_QUALITY], vmin=-1, vmax=1,
+        )
+        st.dataframe(fit_default, use_container_width=True, hide_index=True)
+        with st.expander("展开组合明细的其他经营字段与建议动作"):
+            fit_detail = fit_view.copy()
+            for column in ["本行销售占比", "组合净流入率", "组合赎回率"]:
+                fit_detail[column] = fit_detail[column].map(
+                    lambda value: f"{value:.1%}" if pd.notna(value) else "样本不足"
+                )
+            st.dataframe(fit_detail, use_container_width=True, hide_index=True)
         st.caption(
             "判读规则是内部筛查线索：至少观察3个月；本行销售占比达到20%视作较高贡献；"
             "占比不高但净流入率高于本行整体至少5个百分点时列为补充组合候选。"
@@ -1637,13 +1652,32 @@ with tab_opportunity:
                 file_name="growth_lever_actions.csv", mime="text/csv",
             )
         with st.expander("查看全量机会评分 / 下载"):
-            view_cols = [
-                opp_dimension, "opportunity_score", "priority", "scale_gap_score",
-                "momentum_score", "flow_quality_score", "coverage_gap_score",
-                "sales_amount", "net_flow", "latest_aum", "branches",
-                "growth_data_status", "interpretation", "hard_gate_status",
-            ]
-            st.dataframe(opps[view_cols], use_container_width=True, hide_index=True)
+            compact_opps = opps[[
+                opp_dimension, "opportunity_score", "priority",
+                "sales_amount", "net_flow_rate_12m",
+            ]].rename(columns={
+                opp_dimension: "经营对象",
+                "opportunity_score": "组内相对分",
+                "priority": "核查优先级",
+                "sales_amount": "累计销售额",
+                "net_flow_rate_12m": "近12个月净流入率",
+            })
+            compact_opps["累计销售额"] = compact_opps["累计销售额"].map(money)
+            compact_styler = compact_opps.style.format({
+                "近12个月净流入率": lambda value: f"{value:.1%}" if pd.notna(value) else "样本不足",
+            }).bar(
+                subset=["近12个月净流入率"],
+                color=[COLOR_WARNING, COLOR_QUALITY], vmin=-1, vmax=1,
+            )
+            st.dataframe(compact_styler, use_container_width=True, hide_index=True)
+            with st.expander("展开其他评分因子与经营依据"):
+                view_cols = [
+                    opp_dimension, "opportunity_score", "priority", "scale_gap_score",
+                    "momentum_score", "flow_quality_score", "coverage_gap_score",
+                    "sales_amount", "net_flow", "latest_aum", "branches",
+                    "growth_data_status", "interpretation", "hard_gate_status",
+                ]
+                st.dataframe(opps[view_cols], use_container_width=True, hide_index=True)
             st.download_button(
                 "下载机会评分清单 CSV", opps.to_csv(index=False).encode("utf-8-sig"),
                 file_name="growth_opportunities.csv", mime="text/csv",
