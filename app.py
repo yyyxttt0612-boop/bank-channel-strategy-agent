@@ -1830,33 +1830,46 @@ with tab_profile:
             ]
             peer_count = len(profiles)
             if peer_count < 5:
-                st.markdown(f"#### 指标条｜样本 n={peer_count}，分位仅供参考")
+                selected_index = profiles.index[
+                    profiles[profile_dimension].astype(str).eq(selected_profile)
+                ][0]
+                rank_values = []
+                rank_medians = []
+                for column in radar_score_columns:
+                    ranks = profiles[column].rank(method="min", ascending=False)
+                    rank_values.append(int(ranks.loc[selected_index]))
+                    rank_medians.append(float(ranks.median()))
+                st.markdown(f"#### 组内名次｜样本 n={peer_count}（不展示百分制分数）")
                 radar_fig = go.Figure()
                 radar_fig.add_trace(go.Bar(
-                    y=radar_labels, x=selected_scores, orientation="h",
+                    y=radar_labels, x=rank_values, orientation="h",
                     name=selected_profile, marker_color=COLOR_SCALE,
-                    text=[f"{value:.0f}" for value in selected_scores],
+                    text=[f"第 {value} / {peer_count}" for value in rank_values],
                     textposition="outside",
                 ))
-                for index, median_value in enumerate(peer_medians):
+                for index, median_rank in enumerate(rank_medians):
                     radar_fig.add_shape(
-                        type="line", x0=median_value, x1=median_value,
+                        type="line", x0=median_rank, x1=median_rank,
                         y0=index - 0.34, y1=index + 0.34,
                         xref="x", yref="y",
                         line=dict(color=COLOR_BASELINE, width=2, dash="dash"),
                     )
                 radar_fig.add_trace(go.Scatter(
                     x=[None], y=[None], mode="lines",
-                    name="组内中位数", line=dict(color=COLOR_BASELINE, dash="dash", width=2),
+                    name="组内名次中位数", line=dict(color=COLOR_BASELINE, dash="dash", width=2),
                 ))
                 radar_fig.update_layout(
-                    height=340, margin=dict(t=10, l=10, r=35, b=10),
-                    xaxis=dict(title="当前同组分位得分", range=[0, 110]),
+                    height=340, margin=dict(t=10, l=10, r=55, b=10),
+                    xaxis=dict(
+                        title="组内排名（1为最高）",
+                        range=[0, peer_count + 1],
+                        dtick=1,
+                    ),
                     yaxis=dict(autorange="reversed"),
                     legend=dict(orientation="h", y=-0.15),
                 )
                 render_plotly_chart(radar_fig, use_container_width=True)
-                st.caption("样本少于5个对象时不使用雷达图；虚线为当前同组各项中位数。")
+                st.caption("样本少于5个对象时显示名次而非0–100分位；虚线为各指标组内名次中位数。")
             else:
                 st.markdown(f"#### 经营特征雷达｜样本 n={peer_count}")
                 closed_labels = radar_labels + [radar_labels[0]]
@@ -1952,6 +1965,153 @@ with tab_profile:
     else:
         st.warning("当前选择维度没有可用数据。")
 
+with tab_quality:
+    st.markdown("#### 数据接入向导｜模板下载")
+    st.caption(
+        "四类增强数据均以银行 / 产品 / 分支 / 月份为可追溯粒度。模板第一行是示例数据，"
+        "正式导入前请删除示例行；金额单位为源系统原值，日期统一使用 YYYY-MM-DD。"
+    )
+    template_specs = [
+        ("费用与收入归属", "data/channel_resource_roi_template.csv", "channel_resource_roi_template.csv",
+         "按总行 × 月份，收入归因和全部成本项必填；cost_record_id全文件唯一，分摊方法与依据必填。"),
+        ("产品准入 / 货架", "data/bank_product_shelf_template.csv", "bank_product_shelf_template.csv",
+         "按银行 × 产品 × 有效期；bank、product、admission_status、shelf_status和生效日期必填。"),
+        ("客群分层快照", "data/customer_segment_template.csv", "customer_segment_template.csv",
+         "按月份 × 组织 × 客群；人数和资产必须是聚合值，不得含客户姓名、证件号或账号。"),
+        ("网点可售覆盖", "data/branch_coverage_template.csv", "branch_coverage_template.csv",
+         "按生效日 × 机构；bank、branch、province、branch_status、available_for_sale必填。"),
+    ]
+    template_cols = st.columns(4)
+    for index, (label, source_path, file_name, note) in enumerate(template_specs):
+        with template_cols[index]:
+            st.markdown(f"**{label}**")
+            st.caption(note)
+            st.download_button(
+                f"下载{label}模板",
+                data=open(source_path, "rb").read(),
+                file_name=file_name,
+                mime="text/csv",
+                key=f"download_onboarding_{index}",
+            )
+    field_guide = pd.DataFrame([
+        {"数据表": "费用 / 收入归属", "字段": "period_end / bank / cost_record_id", "类型": "date / string", "必填": "是", "示例": "2026-11-30 / 示例银行A / COST-001", "校验": "日期可解析；银行名称需匹配销售表；ID唯一"},
+        {"数据表": "费用 / 收入归属", "字段": "fund_channel_management_fee_income及5类成本", "类型": "decimal", "必填": "是", "示例": "120000 / 10000 / 5000 ...", "校验": "数字、非空；无发生额明确填0；成本不得为负"},
+        {"数据表": "费用 / 收入归属", "字段": "allocation_method / allocation_basis", "类型": "string", "必填": "是", "示例": "总行直接归属 / 财务成本中心", "校验": "说明直接归属或核定分摊逻辑"},
+        {"数据表": "产品准入 / 货架", "字段": "bank_id / product_id / admission_status / shelf_status", "类型": "string", "必填": "是", "示例": "BANK_A / PROD_B / 已准入 / 在售", "校验": "编码关联主数据；状态使用统一枚举"},
+        {"数据表": "产品准入 / 货架", "字段": "effective_start_date / effective_end_date", "类型": "date", "必填": "是", "示例": "2026-01-01 / 2026-12-31", "校验": "起始日期不得晚于终止日期，区分生效期和失效期"},
+        {"数据表": "客群分层快照", "字段": "period_end / bank_id / customer_segment", "类型": "date / string", "必填": "是", "示例": "2026-11-30 / BANK_A / 稳健配置客户", "校验": "月份快照；客群标签使用统一字典"},
+        {"数据表": "客群分层快照", "字段": "customer_count / active_customer_count / customer_asset_aum", "类型": "integer / decimal", "必填": "建议必填", "示例": "800 / 560 / 65000000", "校验": "非负；明确活跃定义；按组织 × 客群 × 月去重"},
+        {"数据表": "客群分层快照", "字段": "customer_age_band / customer_asset_band / risk_tolerance / customer_source", "类型": "string", "必填": "否", "示例": "35-49岁 / 中等资产 / 稳健型 / 代发薪", "校验": "仅传聚合分层；禁止个人身份信息"},
+        {"数据表": "网点可售覆盖", "字段": "as_of_date / bank_id / branch_id / province", "类型": "date / string", "必填": "是", "示例": "2026-12-01 / BANK_A / BRANCH_A1 / 江苏", "校验": "机构编码稳定且存在组织路径"},
+        {"数据表": "网点可售覆盖", "字段": "branch_status / available_for_sale / product_access_scope", "类型": "enum / string", "必填": "是", "示例": "正常 / 是 / 固收/权益/指数", "校验": "状态枚举统一；产品范围与准入表一致"},
+    ])
+    with st.expander("字段类型、必填项、示例行与校验规则", expanded=False):
+        compact_dataframe(field_guide, primary_columns=["数据表", "字段", "类型", "必填", "示例"], use_container_width=True, hide_index=True)
+        st.caption("各表完整字段定义请以同名CSV模板列头为准；示例行仅用于展示格式，不可当作真实业务数据。")
+
+    st.markdown("#### 渠道费用 ROI 接入｜首期按总行比较")
+    st.caption(
+        "只计算基金公司渠道归因管理费收入与渠道成本，不代表合作银行中收。"
+        "总行级数据不自动复制分摊到分支行或产品。"
+    )
+    roi_by_bank = pd.DataFrame()
+    roi_upload = st.file_uploader(
+        "上传费用 / 收入归属 CSV 或 Excel", type=["csv", "xlsx"],
+        key="channel_roi_upload",
+    )
+    if roi_upload is not None:
+        try:
+            raw_roi = (
+                pd.read_csv(roi_upload)
+                if roi_upload.name.lower().endswith(".csv")
+                else pd.read_excel(roi_upload)
+            )
+            clean_roi, roi_errors = validate_and_clean_roi(raw_roi)
+        except Exception as exc:
+            clean_roi, roi_errors = pd.DataFrame(), [f"文件读取失败：{exc}"]
+        if roi_errors:
+            for error in roi_errors:
+                st.error(error)
+        else:
+            roi_by_bank = channel_roi_by_bank(clean_roi, df["month"].min(), df["month"].max())
+            if selected_bank_global != "全部总行":
+                roi_by_bank = roi_by_bank[
+                    roi_by_bank["bank"].astype(str) == selected_bank_global
+                ].copy()
+            if roi_by_bank.empty:
+                st.warning("文件校验通过，但所选统计期间 / 总行范围内没有可用于计算的记录。")
+            else:
+                roi_view = roi_by_bank[[
+                    "bank", "attributed_management_fee_income", "total_cost",
+                    "net_contribution", "channel_roi", "cost_record_count",
+                ]].rename(columns={
+                    "bank": "总行",
+                    "attributed_management_fee_income": "归因管理费收入",
+                    "total_cost": "渠道总成本",
+                    "net_contribution": "渠道净贡献",
+                    "channel_roi": "渠道 ROI",
+                    "cost_record_count": "费用记录数",
+                })
+                for column in ["归因管理费收入", "渠道总成本", "渠道净贡献"]:
+                    roi_view[column] = roi_view[column].map(money)
+                roi_view["渠道 ROI"] = roi_view["渠道 ROI"].map(
+                    lambda value: f"{value:+.1%}" if pd.notna(value) else "成本为0，无法计算"
+                )
+                compact_dataframe(roi_view, use_container_width=True, hide_index=True)
+                st.caption(
+                    f"匹配期间：{roi_by_bank['period_start'].min():%Y-%m} 至 "
+                    f"{roi_by_bank['period_end'].max():%Y-%m}。"
+                    "渠道净贡献 = 归因管理费收入 - 渠道总成本；渠道 ROI = 渠道净贡献 / 渠道总成本。"
+                )
+            unmatched = sorted(
+                set(clean_roi["bank"].astype(str)) - set(df["bank"].astype(str))
+            )
+            if unmatched:
+                st.warning("费用表包含未匹配的总行名称：" + "、".join(unmatched) + "。请先统一名称 / 编码。")
+    else:
+        st.info("尚未接入渠道费用数据；当前无法评价单位资源投入产出。")
+
+    st.markdown("#### 脏数据压力测试｜内置虚构样本")
+    with st.expander("查看压力测试结果与下载原始样本", expanded=False):
+        stress_sales_raw = pd.read_csv("data/quality_stress_sales_sample.csv")
+        stress_sales_clean, stress_sales_errors = validate_and_clean(stress_sales_raw)
+        stress_sales_diag = duplicate_key_diagnostics(stress_sales_clean)
+        stress_roi_raw = pd.read_csv("data/quality_stress_roi_sample.csv")
+        _, stress_roi_errors = validate_and_clean_roi(stress_roi_raw)
+        stress_paths = stress_sales_clean[["branch", "bank", "province"]].drop_duplicates()
+        stress_reused_names = int(
+            stress_paths.groupby("branch")[["bank", "province"]].nunique().max(axis=1).gt(1).sum()
+        ) if not stress_paths.empty else 0
+        stress_cols = st.columns(4)
+        stress_cols[0].metric("销售表校验提示", f"{len(stress_sales_errors)} 条")
+        stress_cols[1].metric("整行重复", f"{stress_sales_diag['exact_duplicate_rows']} 行")
+        stress_cols[2].metric("重名网点", f"{stress_reused_names} 个")
+        stress_cols[3].metric("ROI校验提示", f"{len(stress_roi_errors)} 条")
+        if stress_sales_errors:
+            st.write("**销售表：**")
+            for error in stress_sales_errors:
+                st.warning(error)
+        if stress_sales_diag["exact_duplicate_rows"]:
+            st.warning(f"重复检查已触发：{stress_sales_diag['exact_duplicate_rows']} 行完全重复记录。")
+        if stress_reused_names:
+            st.warning(f"组织检查已触发：{stress_reused_names} 个分支行名称对应不同总行 / 省份路径。")
+        for error in stress_roi_errors:
+            st.warning(error)
+        stress_download_cols = st.columns(2)
+        stress_download_cols[0].download_button(
+            "下载脏销售样本", data=open("data/quality_stress_sales_sample.csv", "rb").read(),
+            file_name="quality_stress_sales_sample.csv", mime="text/csv",
+        )
+        stress_download_cols[1].download_button(
+            "下载脏 ROI 样本", data=open("data/quality_stress_roi_sample.csv", "rb").read(),
+            file_name="quality_stress_roi_sample.csv", mime="text/csv",
+        )
+    st.caption(
+        "压力样本故意包含必需金额缺失、整行重复、跨机构同名网点与重复费用记录 ID；"
+        "压力测试只验证校验规则能否触发，不代表真实数据分布。"
+    )
+
+
 with tab_opportunity:
     render_collapsed_summary()
     st.subheader("对象化增长机会与发力方向")
@@ -1961,7 +2121,7 @@ with tab_opportunity:
     )
     render_section_nav("opportunity", [
         ("priority", "本页要点"), ("score", "排序依据"),
-        ("actions", "对象动作"), ("roi", "费用 ROI"),
+        ("actions", "对象动作"),
     ])
     render_section_anchor("opportunity", "priority")
     st.warning(
@@ -1975,102 +2135,11 @@ with tab_opportunity:
         "总行": "bank", "省份": "province", "产品类型": "product_type", "产品": "product"
     }[opp_dimension_label]
 
-    roi_by_bank = pd.DataFrame()
-    roi_columns = [
-        "period_end", "bank", "bank_id", "branch", "branch_id", "product",
-        "product_id", "activity_id", "cost_center", "fund_channel_management_fee_income",
-        "distribution_commission_cost", "channel_cost", "activity_cost", "sales_cost",
-        "staff_cost", "staff_hours", "allocation_method", "allocation_basis",
-        "cost_record_id", "source_updated_at",
-    ]
-    render_section_anchor("opportunity", "roi")
-    with st.expander("接入渠道费用与收入归因表｜首期按总行比较 ROI", expanded=False):
-        st.caption(
-            "仅计算基金公司渠道归因管理费收入与渠道成本，不代表合作银行中收。"
-            "首期按总行汇总；不把总行级费用自行复制分摊到分支行或产品。"
-        )
-        template = pd.DataFrame(columns=roi_columns)
-        st.download_button(
-            "下载渠道费用 ROI 模板",
-            template.to_csv(index=False).encode("utf-8-sig"),
-            file_name="channel_resource_roi_template.csv",
-            mime="text/csv",
-            key="download_channel_roi_template",
-        )
-        roi_upload = st.file_uploader(
-            "上传费用 / 收入归因 CSV 或 Excel",
-            type=["csv", "xlsx"],
-            key="channel_roi_upload",
-        )
-        if roi_upload is not None:
-            try:
-                raw_roi = (
-                    pd.read_csv(roi_upload)
-                    if roi_upload.name.lower().endswith(".csv")
-                    else pd.read_excel(roi_upload)
-                )
-                clean_roi, roi_errors = validate_and_clean_roi(raw_roi)
-            except Exception as exc:
-                clean_roi, roi_errors = pd.DataFrame(), [f"文件读取失败：{exc}"]
-            if roi_errors:
-                for error in roi_errors:
-                    st.error(error)
-            else:
-                roi_by_bank = channel_roi_by_bank(
-                    clean_roi, df["month"].min(), df["month"].max()
-                )
-                if selected_bank_global != "全部总行":
-                    roi_by_bank = roi_by_bank[
-                        roi_by_bank["bank"].astype(str) == selected_bank_global
-                    ].copy()
-                if roi_by_bank.empty:
-                    st.warning("费用文件校验通过，但所选统计期间 / 总行范围内没有可用于计算的记录。")
-                else:
-                    roi_view = roi_by_bank[[
-                        "bank", "attributed_management_fee_income", "total_cost",
-                        "net_contribution", "channel_roi", "cost_record_count",
-                    ]].rename(columns={
-                        "bank": "总行",
-                        "attributed_management_fee_income": "归因管理费收入",
-                        "total_cost": "渠道总成本",
-                        "net_contribution": "渠道净贡献",
-                        "channel_roi": "渠道 ROI",
-                        "cost_record_count": "费用记录数",
-                    })
-                    for column in ["归因管理费收入", "渠道总成本", "渠道净贡献"]:
-                        roi_view[column] = roi_view[column].map(money)
-                    roi_view["渠道 ROI"] = roi_view["渠道 ROI"].map(
-                        lambda value: f"{value:+.1%}" if pd.notna(value) else "成本为0，无法计算"
-                    )
-                    compact_dataframe(roi_view, use_container_width=True, hide_index=True)
-                    st.caption(
-                        f"匹配期间：{roi_by_bank['period_start'].min():%Y-%m} 至 "
-                        f"{roi_by_bank['period_end'].max():%Y-%m}。"
-                        "渠道净贡献 = 归因管理费收入 - 渠道总成本；"
-                        "渠道 ROI = 渠道净贡献 / 渠道总成本。"
-                        "若要用于预算决策，还需财务核验收入归因、费用完整性和成本分摊。"
-                    )
-                    unmatched = sorted(
-                        set(clean_roi["bank"].astype(str))
-                        - set(df["bank"].astype(str))
-                    )
-                    if unmatched:
-                        st.warning(
-                            "费用表包含当前销售样本中无法按总行名称匹配的对象："
-                            + "、".join(unmatched)
-                            + "。请统一总行名称 / 编码后再比较。"
-                        )
-
     if roi_by_bank.empty:
-        render_management_alerts(
-            df,
-            ["资源投入产出不可衡量"],
-            "资源投入产出需要补齐的数据",
-        )
+        st.caption("费用 ROI 数据接入已统一移至“数据质量”页；增长机会相对评分不包含成本效率。")
     else:
         st.caption(
-            "当前已载入费用归因数据并计算总行级 ROI；"
-            "增长机会相对分数仍保持原口径，不与 ROI 分数混加。"
+            "已在“数据质量”页载入费用归因数据；渠道 ROI 独立展示，不与机会相对评分混加。"
         )
 
     opps = opportunity_table(df, opp_dimension)
@@ -2406,27 +2475,30 @@ with tab_strategy:
     else:
         st.warning("尚无外部环境信号；情景推演只使用历史经营基数和显式假设，不代表最新市场或政策判断。")
 
-    st.markdown("#### 当前外部环境观察｜截至 2026-12-09")
-    st.caption("以下为可公开核验的事实与需要结合渠道数据验证的经营假设。宏观指标不是基金销售预测。")
-    env1, env2 = st.columns(2)
-    with env1:
-        st.markdown("**政策监管｜基金销售费用规则**")
-        st.write("事实：公募基金销售费用新规自 2026-01-01 施行，涉及认申购费、销售服务费、赎回费和客户维护费支付比例安排。")
-        st.write("经营含义：评估银行渠道收入结构、长持客户服务和产品结构调整；需结合合同、维护费和保有期限验证。")
-        st.markdown("[证监会公告](https://www.csrc.gov.cn/csrc/c101954/c7606091/content.shtml)")
-        st.markdown("**利率环境｜国债收益率曲线**")
-        st.write("事实：中债 2026-12-08 国债收益率：1年 1.1488%、10年 1.5461%、30年 2.0214%。")
-        st.write("经营含义：关注固收细分产品的销售、赎回、净流入和客户风险偏好变化；收益率水平不能直接推导基金产品收益。")
-        st.markdown("[中债收益率曲线](https://yield.chinabond.com.cn/cbweb-cbrc-web/cbrc/showCbrc)")
-    with env2:
-        st.markdown("**居民价格｜2026年11月 CPI / PPI**")
-        st.write("事实：国家统计局 2026-12-09 发布，11月 CPI 同比 +0.6%、环比 -0.2%；PPI 同比 +5.3%、环比 -0.3%。")
-        st.write("经营含义：居民消费价格温和、工业品价格同比偏强但环比回落，需观察收入预期、风险偏好和区域差异，不能直接推导财富管理资金流。")
-        st.markdown("[国家统计局 CPI](https://www.stats.gov.cn/sj/zxfb/202612/t20261209_1966050.html) · [PPI](https://www.stats.gov.cn/sj/zxfb/202612/t20261209_1966049.html)")
-        st.markdown("**银行客群经营｜公开实践案例**")
-        st.write("事实：中国银行 2026年财富节公开介绍了银发、教师、代发薪等客群，以及资产诊断、产品配置和投后陪伴场景。")
-        st.write("经营含义：客群深耕可转化为差异化产品组合、场景活动和投后陪伴，但需先用本行渠道客群数据验证适配程度。")
-        st.markdown("[中国银行公开案例](https://www.boc.cn/aboutboc/bi1/202610/t20261028_25701507.html)")
+    with st.expander("当前外部环境观察｜4条待量化信号（展开）", expanded=False):
+        st.caption("这些事实线索尚未完成影响量化，不自动改变情景增速。")
+        st.markdown("#### 当前外部环境观察｜截至 2026-12-09")
+        st.caption("以下为可公开核验的事实与需要结合渠道数据验证的经营假设。宏观指标不是基金销售预测。")
+        env1, env2 = st.columns(2)
+        with env1:
+            st.markdown("**政策监管｜基金销售费用规则**")
+            st.write("事实：公募基金销售费用新规自 2026-01-01 施行，涉及认申购费、销售服务费、赎回费和客户维护费支付比例安排。")
+            st.write("经营含义：评估银行渠道收入结构、长持客户服务和产品结构调整；需结合合同、维护费和保有期限验证。")
+            st.markdown("[证监会公告](https://www.csrc.gov.cn/csrc/c101954/c7606091/content.shtml)")
+            st.markdown("**利率环境｜国债收益率曲线**")
+            st.write("事实：中债 2026-12-08 国债收益率：1年 1.1488%、10年 1.5461%、30年 2.0214%。")
+            st.write("经营含义：关注固收细分产品的销售、赎回、净流入和客户风险偏好变化；收益率水平不能直接推导基金产品收益。")
+            st.markdown("[中债收益率曲线](https://yield.chinabond.com.cn/cbweb-cbrc-web/cbrc/showCbrc)")
+        with env2:
+            st.markdown("**居民价格｜2026年11月 CPI / PPI**")
+            st.write("事实：国家统计局 2026-12-09 发布，11月 CPI 同比 +0.6%、环比 -0.2%；PPI 同比 +5.3%、环比 -0.3%。")
+            st.write("经营含义：居民消费价格温和、工业品价格同比偏强但环比回落，需观察收入预期、风险偏好和区域差异，不能直接推导财富管理资金流。")
+            st.markdown("[国家统计局 CPI](https://www.stats.gov.cn/sj/zxfb/202612/t20261209_1966050.html) · [PPI](https://www.stats.gov.cn/sj/zxfb/202612/t20261209_1966049.html)")
+            st.markdown("**银行客群经营｜公开实践案例**")
+            st.write("事实：中国银行 2026年财富节公开介绍了银发、教师、代发薪等客群，以及资产诊断、产品配置和投后陪伴场景。")
+            st.write("经营含义：客群深耕可转化为差异化产品组合、场景活动和投后陪伴，但需先用本行渠道客群数据验证适配程度。")
+            st.markdown("[中国银行公开案例](https://www.boc.cn/aboutboc/bi1/202610/t20261028_25701507.html)")
+
 
     render_section_anchor("strategy", "assumptions")
     st.markdown("#### 第三步｜形成谨慎 / 基准 / 乐观三种情景")
