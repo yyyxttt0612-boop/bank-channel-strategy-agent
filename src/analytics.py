@@ -1,4 +1,4 @@
-"""Explainable channel analytics: KPIs, trends, labels, opportunity scores and scenarios."""
+"""Explainable channel analytics: KPIs, trends, hierarchy and scenarios."""
 from __future__ import annotations
 import numpy as np
 import pandas as pd
@@ -12,24 +12,33 @@ def _check_dimension(dimension: str) -> None:
 def _safe_div(a: float, b: float) -> float:
     return float(a / b) if b and np.isfinite(b) else 0.0
 
+def _org_keys(df: pd.DataFrame) -> list[str]:
+    """Use the available descriptive/code fields to keep branch identities in context."""
+    preferred = ["bank_id", "bank", "province", "branch_id", "branch"]
+    return [c for c in preferred if c in df.columns]
+
 def _latest_aum_rows(df: pd.DataFrame) -> pd.DataFrame:
     if df.empty:
         return df.copy()
-    keys = [c for c in ["bank", "branch", "product"] if c in df.columns]
+    keys = [c for c in [*_org_keys(df), "product_id", "product"] if c in df.columns]
+    if not keys:
+        return df.sort_values("month").tail(1)
     return df.sort_values("month").groupby(keys, as_index=False, dropna=False).tail(1)
 
 def kpi_summary(df: pd.DataFrame) -> dict:
     if df.empty:
-        return {"sales": 0.0, "redemption": 0.0, "net_flow": 0.0, "aum": 0.0, "branches": 0, "products": 0}
+        return {"sales": 0.0, "redemption": 0.0, "net_flow": 0.0, "aum": 0.0, "branches": 0, "products": 0, "banks": 0}
     latest_rows = _latest_aum_rows(df)
+    org_keys = _org_keys(df)
+    branch_keys = [c for c in ["bank_id", "bank", "province", "branch_id", "branch"] if c in df.columns]
     return {
         "sales": float(df["sales_amount"].sum()),
         "redemption": float(df["redemption_amount"].sum()),
         "net_flow": float(df["net_flow"].sum()),
         "aum": float(latest_rows["end_aum"].sum()),
-        "branches": int(df["branch"].nunique()),
-        # Use bracket access: DataFrame.product is a pandas method, not the product column.
+        "branches": int(df[branch_keys].drop_duplicates().shape[0]) if branch_keys else int(df["branch"].nunique()),
         "products": int(df["product"].nunique()),
+        "banks": int(df["bank"].nunique()) if "bank" in df.columns else 0,
     }
 
 def monthly_trend(df: pd.DataFrame, group: str | None = None) -> pd.DataFrame:
@@ -54,11 +63,46 @@ def grouped_performance(df: pd.DataFrame, dimension: str) -> pd.DataFrame:
         products=("product", "nunique"),
     )
     latest = _latest_aum_rows(df)
-    aum = latest.groupby(dimension, as_index=False, dropna=False).end_aum.sum().rename(columns={"end_aum": "latest_aum"})
+    aum = latest.groupby(dimension, as_index=False, dropna=False)["end_aum"].sum().rename(columns={"end_aum": "latest_aum"})
     out = out.merge(aum, on=dimension, how="left")
     out["net_flow_rate"] = out.apply(lambda r: _safe_div(r.net_flow, r.sales_amount), axis=1)
     out["net_retention_proxy"] = out.apply(lambda r: _safe_div(r.net_flow, r.sales_amount), axis=1)
     return out.sort_values("sales_amount", ascending=False).reset_index(drop=True)
+
+def organization_performance(df: pd.DataFrame) -> pd.DataFrame:
+    """Aggregate performance at bank → province → branch grain, never branch name alone."""
+    keys = _org_keys(df)
+    required = [c for c in ["bank", "province", "branch"] if c in keys]
+    if df.empty or len(required) != 3:
+        return pd.DataFrame()
+    out = df.groupby(keys, as_index=False, dropna=False).agg(
+        sales_amount=("sales_amount", "sum"),
+        redemption_amount=("redemption_amount", "sum"),
+        net_flow=("net_flow", "sum"),
+        products=("product", "nunique"),
+        active_months=("month", "nunique"),
+    )
+    latest = _latest_aum_rows(df)
+    aum = latest.groupby(keys, as_index=False, dropna=False)["end_aum"].sum().rename(columns={"end_aum": "latest_aum"})
+    out = out.merge(aum, on=keys, how="left")
+    out["net_flow_rate"] = np.where(out.sales_amount > 0, out.net_flow / out.sales_amount, 0.0)
+
+    max_month = pd.Timestamp(df["month"].max()).to_period("M").to_timestamp()
+    current_start = max_month - pd.DateOffset(months=11)
+    prior_start = current_start - pd.DateOffset(months=12)
+    current = (df[df["month"].between(current_start, max_month)]
+               .groupby(keys, as_index=False, dropna=False)["sales_amount"].sum()
+               .rename(columns={"sales_amount": "recent_12m_sales"}))
+    prior = (df[df["month"].between(prior_start, current_start - pd.DateOffset(months=1))]
+             .groupby(keys, as_index=False, dropna=False)["sales_amount"].sum()
+             .rename(columns={"sales_amount": "prior_12m_sales"}))
+    out = out.merge(current, on=keys, how="left").merge(prior, on=keys, how="left")
+    out[["recent_12m_sales", "prior_12m_sales"]] = out[["recent_12m_sales", "prior_12m_sales"]].fillna(0)
+    out["sales_growth"] = np.where(out.prior_12m_sales > 0,
+                                   out.recent_12m_sales / out.prior_12m_sales - 1, np.nan)
+    total_sales = max(float(out.sales_amount.sum()), 1.0)
+    out["sales_share"] = out.sales_amount / total_sales
+    return out.sort_values(["bank", "province", "sales_amount"], ascending=[True, True, False]).reset_index(drop=True)
 
 def growth_table(df: pd.DataFrame, dimension: str, periods: int = 12) -> pd.DataFrame:
     _check_dimension(dimension)
