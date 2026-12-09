@@ -404,15 +404,6 @@ else:
     )
 
 kpi = kpi_summary(df)
-metric_row_1 = st.columns(3)
-metric_row_1[0].metric("累计销售额", money(kpi["sales"]))
-metric_row_1[1].metric("累计赎回额", money(kpi["redemption"]))
-metric_row_1[2].metric("累计净流入", money(kpi["net_flow"]))
-metric_row_2 = st.columns(3)
-metric_row_2[0].metric("最新期末保有", money(kpi["aum"]))
-metric_row_2[1].metric("合作总行", f"{kpi['banks']:,} 家")
-metric_row_2[2].metric("活跃分支机构", f"{kpi['branches']:,} 家")
-
 st.markdown("## 本期经营结论｜3 条判断 + 2 项待决策")
 st.caption(
     "先看本期最重要的经营判断和待决策事项。结论基于当前筛选范围和已提供字段；"
@@ -600,6 +591,16 @@ st.caption(
     "责任人与完成日期由团队在本次复盘中确认。当前行动台账可在会话内编辑并导出；"
     "尚未接入数据库，不能保证多成员实时共享或长期保存。"
 )
+
+st.markdown("### 本期经营指标底盘")
+metric_row_1 = st.columns(3)
+metric_row_1[0].metric("累计销售额", money(kpi["sales"]))
+metric_row_1[1].metric("累计赎回额", money(kpi["redemption"]))
+metric_row_1[2].metric("累计净流入", money(kpi["net_flow"]))
+metric_row_2 = st.columns(3)
+metric_row_2[0].metric("最新期末保有", money(kpi["aum"]))
+metric_row_2[1].metric("合作总行", f"{kpi['banks']:,} 家")
+metric_row_2[2].metric("活跃分支机构", f"{kpi['branches']:,} 家")
 
 tab_history, tab_product, tab_profile, tab_opportunity, tab_strategy, tab_quality = st.tabs(
     ["历史经营分析", "产品 × 渠道", "经营画像", "增长机会", "战略情景", "数据质量"]
