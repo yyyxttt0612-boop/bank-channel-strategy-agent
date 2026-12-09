@@ -1063,7 +1063,7 @@ with tab_overview:
     
     bridge_evidence = (
         (
-            f"较上期期末 {money(bridge['begin_vs_previous_end_delta'])}；"
+            f"较上期期末 {'+' if bridge['begin_vs_previous_end_delta'] >= 0 else ''}{money(bridge['begin_vs_previous_end_delta'])}；"
             "期初保有与上期期末保有按组织 / 产品路径逐项匹配。"
         )
         if bridge["available"] and bridge.get("begin_vs_previous_end_delta") is not None
@@ -2007,7 +2007,85 @@ with tab_quality:
     ])
     with st.expander("字段类型、必填项、示例行与校验规则", expanded=False):
         compact_dataframe(field_guide, primary_columns=["数据表", "字段", "类型", "必填", "示例"], use_container_width=True, hide_index=True)
+        st.markdown("**校验规则**")
+        compact_dataframe(
+            field_guide[["数据表", "字段", "校验"]],
+            primary_columns=["数据表", "字段", "校验"],
+            use_container_width=True, hide_index=True,
+        )
         st.caption("各表完整字段定义请以同名CSV模板列头为准；示例行仅用于展示格式，不可当作真实业务数据。")
+
+    with st.expander("准入 / 客群 / 网点数据上传预校验", expanded=False):
+        st.caption(
+            "上传后检查字段、日期、非负数和主键重复，并暂存于本次浏览会话。"
+            "这些辅助数据尚未并入机会评分或情景计算；需完成主数据映射与口径验收后再启用分析。"
+        )
+        auxiliary_specs = [
+            {
+                "key": "product_access", "title": "产品准入 / 货架表",
+                "required": ["as_of_date", "effective_start_date", "effective_end_date", "bank", "product", "admission_status", "shelf_status"],
+                "dates": ["as_of_date", "effective_start_date", "effective_end_date"],
+                "numbers": ["total_quota", "used_quota", "remaining_quota", "eligible_branch_count", "available_branch_count"],
+                "unique": ["bank", "product", "effective_start_date"],
+            },
+            {
+                "key": "customer_segment", "title": "客群分层快照",
+                "required": ["period_end", "bank", "customer_segment", "customer_count"],
+                "dates": ["period_end"],
+                "numbers": ["customer_count", "active_customer_count", "new_customer_count", "customer_asset_aum"],
+                "unique": ["period_end", "bank", "branch", "customer_segment"],
+            },
+            {
+                "key": "branch_coverage", "title": "网点可售覆盖表",
+                "required": ["as_of_date", "bank", "province", "branch", "branch_status", "available_for_sale"],
+                "dates": ["as_of_date"],
+                "numbers": ["customer_manager_count"],
+                "unique": ["as_of_date", "bank", "branch"],
+            },
+        ]
+        for spec in auxiliary_specs:
+            st.markdown(f"**{spec['title']}**")
+            uploaded_aux = st.file_uploader(
+                f"上传{spec['title']} CSV / Excel",
+                type=["csv", "xlsx"],
+                key=f"aux_upload_{spec['key']}",
+            )
+            if uploaded_aux is not None:
+                try:
+                    auxiliary_df = (
+                        pd.read_csv(uploaded_aux)
+                        if uploaded_aux.name.lower().endswith(".csv")
+                        else pd.read_excel(uploaded_aux)
+                    )
+                    auxiliary_errors = []
+                    missing_columns = [col for col in spec["required"] if col not in auxiliary_df.columns]
+                    if missing_columns:
+                        auxiliary_errors.append("缺少必填字段：" + "、".join(missing_columns))
+                    for date_col in [col for col in spec["dates"] if col in auxiliary_df.columns]:
+                        parsed = pd.to_datetime(auxiliary_df[date_col], errors="coerce")
+                        if parsed.isna().any():
+                            auxiliary_errors.append(f"{date_col} 存在空值或无法识别的日期")
+                        auxiliary_df[date_col] = parsed
+                    for numeric_col in [col for col in spec["numbers"] if col in auxiliary_df.columns]:
+                        parsed = pd.to_numeric(auxiliary_df[numeric_col], errors="coerce")
+                        invalid = auxiliary_df[numeric_col].notna() & parsed.isna()
+                        if invalid.any():
+                            auxiliary_errors.append(f"{numeric_col} 存在非数值内容")
+                        if parsed.dropna().lt(0).any():
+                            auxiliary_errors.append(f"{numeric_col} 不允许为负数")
+                        auxiliary_df[numeric_col] = parsed
+                    unique_columns = [col for col in spec["unique"] if col in auxiliary_df.columns]
+                    if len(unique_columns) == len(spec["unique"]) and auxiliary_df.duplicated(unique_columns).any():
+                        auxiliary_errors.append("业务键重复：" + " × ".join(unique_columns))
+                    if auxiliary_errors:
+                        for error in auxiliary_errors:
+                            st.error(error)
+                    else:
+                        st.session_state.setdefault("validated_auxiliary_tables", {})[spec["key"]] = auxiliary_df.copy()
+                        st.success(f"预校验通过：{len(auxiliary_df):,} 行；已暂存于本会话。")
+                        compact_dataframe(auxiliary_df.head(5), use_container_width=True, hide_index=True)
+                except Exception as exc:
+                    st.error(f"{spec['title']}读取失败：{exc}")
 
     st.markdown("#### 渠道费用 ROI 接入｜首期按总行比较")
     st.caption(
