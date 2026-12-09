@@ -1,0 +1,2 @@
+period_end,bank,bank_id,branch,branch_id,product,product_id,activity_id,cost_center,fund_channel_management_fee_income,distribution_commission_cost,channel_cost,activity_cost,sales_cost,staff_cost,staff_hours,allocation_method,allocation_basis,cost_record_id,source_updated_at
+2026-01-31,示例银行A,BANK_A,江苏分行,BRANCH_A1,示例纯债B,PROD_B,ACT_202601,渠道一部,500000,180000,30000,12000,8000,45000,120,按月按活动分摊,实际参与网点工时,RC_202601_A,2026-02-05
