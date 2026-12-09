@@ -67,13 +67,19 @@ def money(value: float) -> str:
 
 
 def filter_scope(data: pd.DataFrame, bank: str | None = None,
-                 province: str | None = None, branch: str | None = None) -> pd.DataFrame:
+                 province: str | None = None, branch: tuple | str | None = None) -> pd.DataFrame:
     out = data
     if bank and bank != "全部总行":
         out = out[out["bank"].astype(str) == bank]
     if province and province != "全部省份":
         out = out[out["province"].astype(str) == province]
-    if branch and branch != "全部分支行":
+    if isinstance(branch, tuple) and len(branch) == 3:
+        out = out[
+            (out["bank"].astype(str) == branch[0])
+            & (out["province"].astype(str) == branch[1])
+            & (out["branch"].astype(str) == branch[2])
+        ]
+    elif branch and branch != "全部分支行":
         out = out[out["branch"].astype(str) == branch]
     return out
 
@@ -295,13 +301,24 @@ with tab_org:
         with f2:
             org_province = st.selectbox("第 2 层｜省份", provinces, key="org_province")
         org_scope_2 = org_scope_1 if org_province == "全部省份" else org_scope_1[org_scope_1["province"].astype(str) == org_province]
-        branches = ["全部分支行", *sorted(org_scope_2["branch"].dropna().astype(str).unique().tolist())]
+        branch_records = org_scope_2[["bank", "province", "branch"]].drop_duplicates()
+        branch_options = [None] + sorted(
+            [tuple(str(v) for v in row) for row in branch_records.itertuples(index=False, name=None)]
+        )
         with f3:
-            org_branch = st.selectbox("第 3 层｜分支行", branches, key="org_branch")
+            org_branch = st.selectbox(
+                "第 3 层｜分支行",
+                branch_options,
+                format_func=lambda value: "全部分支行" if value is None else " / ".join(value),
+                key="org_branch",
+            )
 
         org_data = filter_scope(df, org_bank, org_province, org_branch)
         org_kpi = kpi_summary(org_data)
-        path_parts = [p for p in [org_bank, org_province, org_branch] if p and not p.startswith("全部")]
+        if org_branch is not None:
+            path_parts = list(org_branch)
+        else:
+            path_parts = [p for p in [org_bank, org_province] if p and not p.startswith("全部")]
         st.markdown(
             "当前观察路径：" + " ".join(
                 f'<span class="path-chip">{part}</span>' for part in (path_parts or ["全部合作银行"])
@@ -326,12 +343,14 @@ with tab_org:
             st.markdown("#### 分支行表现排名")
             branch_view = organization_performance(org_data)
             if not branch_view.empty:
-                branch_view = branch_view.sort_values("sales_amount", ascending=False).head(15).sort_values("sales_amount")
+                branch_view = branch_view.sort_values("sales_amount", ascending=False).head(15).copy()
+                branch_view["org_path"] = branch_view[["bank", "province", "branch"]].astype(str).agg(" / ".join, axis=1)
+                branch_view = branch_view.sort_values("sales_amount")
                 bfig = px.bar(
-                    branch_view, x="sales_amount", y="branch", orientation="h",
+                    branch_view, x="sales_amount", y="org_path", orientation="h",
                     color="net_flow_rate", color_continuous_scale="RdYlGn",
-                    labels={"sales_amount": "累计销售额", "branch": "分支行", "net_flow_rate": "净流入率"},
-                    hover_data=["bank", "province", "net_flow", "latest_aum"],
+                    labels={"sales_amount": "累计销售额", "org_path": "总行 / 省份 / 分支行", "net_flow_rate": "净流入率"},
+                    hover_data=["bank", "province", "branch", "net_flow", "latest_aum"],
                 )
                 bfig.update_layout(
                     height=440, margin=dict(t=10, l=10, r=15, b=10),
@@ -352,7 +371,7 @@ with tab_org:
                 mime="text/csv",
             )
 
-        if org_branch != "全部分支行":
+        if org_branch is not None:
             st.markdown("#### 当前分支行的产品结构与月度走势")
             branch_data = org_data
             c1, c2 = st.columns(2)
