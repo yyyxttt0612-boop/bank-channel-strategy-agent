@@ -622,114 +622,103 @@ bridge = aum_bridge_reconciliation(df)
 branch_summary = organization_performance(df).sort_values(
     "sales_amount", ascending=False
 )
+flow_rate = home_metrics["net_flow_rate"] if home_metrics else 0.0
+redemption_rate = home_metrics["redemption_rate"] if home_metrics else 0.0
+
+latest_change_text = "最新完整月同比 / 环比样本不足"
+if home_metrics:
+    change_parts = []
+    if pd.notna(home_metrics["latest_month_yoy"]):
+        change_parts.append(f"最新完整月销售同比 {home_metrics['latest_month_yoy']:+.1%}")
+    if pd.notna(home_metrics["latest_month_mom"]):
+        change_parts.append(f"环比 {home_metrics['latest_month_mom']:+.1%}")
+    if change_parts:
+        latest_change_text = "｜".join(change_parts)
+
+bridge_evidence = (
+    f"保有桥接差额 {money(bridge['difference'])}；期末保有按期初 + 净流入 + 投资损益 + 其他调整勾稽。"
+    if bridge["available"]
+    else "缺少期初保有 / 投资损益 / 其他调整字段，暂不能解释保有变化。"
+)
 summary_cols = st.columns(3)
-with summary_cols[0]:
-    with st.container(border=True):
-        st.markdown("**判断 1｜增长与资金质量**")
-        flow_rate = home_metrics["net_flow_rate"] if home_metrics else 0.0
-        st.markdown(
-            f"销售 **{money(kpi['sales'])}**，赎回 **{money(kpi['redemption'])}**，"
-            f"净流入 **{money(kpi['net_flow'])}**。"
-        )
-        st.write(
-            f"累计净流入率 **{flow_rate:.1%}**；期末保有为独立存量指标 "
-            f"**{money(kpi['aum'])}**，不能直接等同累计净流入。"
-        )
-        if home_metrics:
-            latest_change = []
-            if pd.notna(home_metrics["latest_month_yoy"]):
-                latest_change.append(f"最新完整月销售同比 {home_metrics['latest_month_yoy']:+.1%}")
-            if pd.notna(home_metrics["latest_month_mom"]):
-                latest_change.append(f"环比 {home_metrics['latest_month_mom']:+.1%}")
-            if latest_change:
-                st.write("；".join(latest_change) + "。")
-            else:
-                st.caption("最新完整月缺少可比基数，暂不展示销售同比 / 环比结论。")
-        if bridge["available"]:
-            st.write(
-                f"最新月保有桥接：期初 **{money(bridge['begin_aum'])}**"
-                f" + 净流入 **{money(bridge['net_flow'])}**"
-                f" + 投资损益 **{money(bridge['investment_pnl'])}**"
-                f" + 其他调整 **{money(bridge['other_aum_adjustments'])}**"
-                f" = 期末 **{money(bridge['observed_end_aum'])}**。"
-            )
-            st.caption(
-                f"勾稽差额（实际 - 计算）：{money(bridge['difference'])}。"
-                "净流入是期间流量，期末保有是时点存量，两者不可互相替代。"
-            )
-        else:
-            st.warning(
-                "缺少期初保有、投资损益或其他保有调整字段，当前不能解释保有变化，"
-                "也不能把净流入与期末保有之差直接称为投资收益。"
-            )
-with summary_cols[1]:
-    with st.container(border=True):
-        st.markdown("**判断 2｜产品结构与质量线索**")
-        if top_sales_type is not None:
-            st.write(
-                f"销售贡献最高的是 **{top_sales_type['product_type']}**，"
-                f"占总销售 **{top_sales_type.sales_share:.1%}**。"
-            )
-        if not low_share_quality.empty:
-            lead_quality = low_share_quality.iloc[0]
-            st.success(
-                f"值得核查的“低占比、高质量”线索：**{lead_quality['product_type']}**"
-                f"销售占比 **{lead_quality['sales_share']:.1%}**，"
-                f"净流入率 **{lead_quality['net_flow_rate']:.1%}**，"
-                f"高于全体 **{lead_quality['net_flow_rate_uplift']:.1%}**。"
-            )
-            st.caption(
-                f"筛查条件：销售占比 ≤15%、净流入率高于整体至少5个百分点、"
-                f"观察不少于3个月。当前命中 {len(low_share_quality)} 个品类。"
-            )
-        elif top_flow_type is not None:
-            st.write(
-                f"当前净流入率最高的是 **{top_flow_type['product_type']}**"
-                f"（**{top_flow_type.net_flow_rate:.1%}**），但尚未同时满足低占比、高于整体5个百分点和最少3个月样本条件。"
-            )
-        else:
-            st.write("当前产品样本不足，暂不能识别低占比、高净流入的组合线索。")
-        st.caption(
-            "这是已发生业务的筛查线索，不等于客户需求或产品适配；"
-            "还需核验准入、可售网点、客群风险偏好和资源成本。"
-        )
-with summary_cols[2]:
-    with st.container(border=True):
-        st.markdown("**判断 3｜渠道结构与覆盖**")
-        bank_count = int(df["bank"].nunique())
-        branch_count = int(len(branch_summary))
-        st.write(f"当前覆盖 **{bank_count} 家总行、{branch_count} 家分支机构**。")
-        if home_metrics and home_metrics["bank_concentration_informative"]:
-            st.write(
-                f"最大一家总行贡献 **{home_metrics['top_bank_share']:.1%}**，"
-                f"总行 HHI **{home_metrics['bank_hhi']:.2f}**。"
-            )
-            if bank_count > 3:
-                st.write(f"前三家总行销售占比 **{home_metrics['top3_bank_share']:.1%}**。")
-            else:
-                st.caption("总行不超过3家，前三家占比不作判断；改用HHI与最大一家份额观察集中程度。")
-        else:
-            st.write("当前仅有一家总行，无法评价总行间集中度。")
-        if home_metrics and home_metrics["branch_concentration_informative"]:
-            st.write(
-                f"分支行 HHI **{home_metrics['branch_hhi']:.2f}**，"
-                f"最大分支行销售占比 **{branch_summary.iloc[0]['sales_share']:.1%}**。"
-            )
-            if home_metrics["top3_branch_share_informative"]:
-                st.write(f"前三家分支行销售占比 **{home_metrics['top3_branch_share']:.1%}**。")
-                equal_share_baseline = 3 / max(branch_count, 1)
-                concentration_multiple = home_metrics["top3_branch_share"] / equal_share_baseline
-                if concentration_multiple <= 1.75:
-                    st.caption("当前分支贡献较分散，尚未形成明显的头部网点打法。")
-                elif concentration_multiple >= 3.0:
-                    st.caption("头部网点贡献显著高于均匀分布基准，需检查依赖并验证打法复制。")
-                else:
-                    st.caption("分支贡献存在一定头部差异，可结合净流入和单位资源产出复盘。")
-            else:
-                st.caption("有效分支样本少于6家，前三家占比区分度有限，优先看HHI。")
-        else:
-            st.write("当前有效分支机构不超过1家，无法评价分支间集中度。")
-        st.caption("实际有销售的分支机构数量不等于银行全部可售网点。")
+render_judgment_card(
+    summary_cols[0],
+    "判断 1｜增长与资金质量",
+    f"{flow_rate:.1%} 净流入率",
+    (
+        f"累计净流入 {money(kpi['net_flow'])}，赎回 {money(kpi['redemption'])}；"
+        f"期末保有 {money(kpi['aum'])} 是独立存量指标，不等同累计净流入。"
+    ),
+    f"{latest_change_text}。{bridge_evidence}",
+    "quality",
+)
+
+if not low_share_quality.empty:
+    lead_quality = low_share_quality.iloc[0]
+    quality_primary = f"{lead_quality['net_flow_rate']:.1%} 净流入率"
+    quality_summary = (
+        f"{lead_quality['product_type']}销售占比 {lead_quality['sales_share']:.1%}，"
+        f"净流入率 {lead_quality['net_flow_rate']:.1%}，"
+        f"高于整体 {lead_quality['net_flow_rate_uplift']:.1%}。"
+        "这是低占比、高质量的优先核查线索。"
+    )
+    quality_evidence = (
+        f"销售贡献最高为 {top_sales_type['product_type']}（{top_sales_type.sales_share:.1%}）；"
+        "筛查条件：销售占比 ≤15%、高于整体至少5个百分点、观察不少于3个月。"
+    ) if top_sales_type is not None else "需继续核验准入、在售网点、客群适配与资源成本。"
+else:
+    quality_primary = (
+        f"{top_flow_type.net_flow_rate:.1%} 净流入率"
+        if top_flow_type is not None else "样本不足"
+    )
+    quality_summary = (
+        f"当前销售贡献最高为 {top_sales_type['product_type']}（{top_sales_type.sales_share:.1%}）。"
+        if top_sales_type is not None else "当前产品样本不足，无法形成可靠的结构机会判断。"
+    )
+    quality_evidence = (
+        f"净流入率最高为 {top_flow_type['product_type']}，但尚未同时满足低占比、高于整体5个百分点和至少3个月观察条件。"
+        if top_flow_type is not None else
+        "需要补充完整产品类型、销售与净流入数据。"
+    )
+render_judgment_card(
+    summary_cols[1],
+    "判断 2｜产品结构与质量线索",
+    quality_primary,
+    quality_summary,
+    quality_evidence + " 该线索不等于客户需求或适当性结论。",
+    "quality",
+)
+
+bank_count = int(df["bank"].nunique())
+branch_count = int(len(branch_summary))
+if home_metrics and home_metrics["bank_concentration_informative"]:
+    channel_primary = f"总行 HHI {home_metrics['bank_hhi']:.2f}"
+    channel_summary = (
+        f"当前覆盖 {bank_count} 家总行、{branch_count} 家有销售分支机构；"
+        f"最大一家总行贡献 {home_metrics['top_bank_share']:.1%}。"
+    )
+else:
+    channel_primary = "单一总行样本"
+    channel_summary = f"当前覆盖 {bank_count} 家总行、{branch_count} 家有销售分支机构，无法评价总行间集中度。"
+if home_metrics and home_metrics["branch_concentration_informative"]:
+    channel_evidence = (
+        f"分支行 HHI {home_metrics['branch_hhi']:.2f}；"
+        f"最大分支行销售占比 {branch_summary.iloc[0]['sales_share']:.1%}。"
+    )
+    if home_metrics["top3_branch_share_informative"]:
+        channel_evidence += f"前三家分支行合计 {home_metrics['top3_branch_share']:.1%}。"
+    else:
+        channel_evidence += "有效分支样本少于6家，前三家份额不作判断。"
+else:
+    channel_evidence = "当前有效分支机构不超过1家，无法评价分支间集中程度。"
+render_judgment_card(
+    summary_cols[2],
+    "判断 3｜渠道结构与覆盖",
+    channel_primary,
+    channel_summary,
+    channel_evidence + " 有销售分支数不等于银行全部可售网点数。",
+    "warning",
+)
 
 st.markdown("### 本期需要讨论 / 决策的两项重点")
 st.caption(
