@@ -204,7 +204,7 @@ def scenario_reference(df: pd.DataFrame) -> dict:
 
 
 def management_metrics(df: pd.DataFrame) -> dict:
-    """Concentration, quality and capability indicators for a time-poor manager."""
+    """Concentration, quality and management-capability indicators."""
     if df.empty:
         return {}
     banks = df.groupby("bank", dropna=False).sales_amount.sum().sort_values(ascending=False)
@@ -212,19 +212,40 @@ def management_metrics(df: pd.DataFrame) -> dict:
     bank_shares = banks / total_sales if total_sales else banks * 0
     product_mix = df.groupby("product_type", dropna=False).sales_amount.sum()
     product_share = product_mix / float(product_mix.sum()) if float(product_mix.sum()) else product_mix * 0
-    top_branches = organization_performance(df).sort_values("sales_amount", ascending=False)
-    branch_shares = top_branches.sales_share if not top_branches.empty else pd.Series(dtype=float)
+    branch_perf = organization_performance(df).sort_values("sales_amount", ascending=False)
+    branch_shares = branch_perf.sales_share if not branch_perf.empty else pd.Series(dtype=float)
+
     recent_month = pd.Timestamp(df.month.max()).to_period("M").to_timestamp()
     recent = df[df.month == recent_month]
     prev = df[df.month == recent_month - pd.DateOffset(months=1)]
-    recent_sales, prev_sales = float(recent.sales_amount.sum()), float(prev.sales_amount.sum())
-    customer_fields_present = [c for c in CUSTOMER_DIMENSIONS if c in df.columns and df[c].notna().any()]
+    same_month_last_year = df[df.month == recent_month - pd.DateOffset(years=1)]
+    recent_sales = float(recent.sales_amount.sum())
+    prev_sales = float(prev.sales_amount.sum())
+    prior_year_sales = float(same_month_last_year.sales_amount.sum())
+
+    customer_fields_present = [
+        c for c in CUSTOMER_DIMENSIONS if c in df.columns and df[c].notna().any()
+    ]
+    resource_cost_fields = [
+        c for c in ["channel_cost", "activity_cost", "sales_cost"]
+        if c in df.columns and df[c].notna().any()
+    ]
+    customer_count_available = (
+        "customer_count" in df.columns and df["customer_count"].notna().any()
+    )
+    customer_aum_available = (
+        "customer_asset_aum" in df.columns and df["customer_asset_aum"].notna().any()
+    )
     return {
         "top_bank": str(banks.index[0]) if len(banks) else "—",
         "top_bank_share": float(bank_shares.iloc[0]) if len(bank_shares) else 0.0,
         "top3_bank_share": float(bank_shares.head(3).sum()) if len(bank_shares) else 0.0,
         "bank_hhi": float((bank_shares ** 2).sum()),
         "top3_branch_share": float(branch_shares.head(3).sum()) if len(branch_shares) else 0.0,
+        "active_branch_count": int(len(branch_perf)),
+        "average_sales_per_active_branch": (
+            float(branch_perf.sales_amount.sum() / len(branch_perf)) if len(branch_perf) else 0.0
+        ),
         "product_hhi": float((product_share ** 2).sum()),
         "top_product_share": float(product_share.max()) if len(product_share) else 0.0,
         "net_flow_rate": _safe_div(float(df.net_flow.sum()), total_sales),
@@ -233,14 +254,16 @@ def management_metrics(df: pd.DataFrame) -> dict:
         "latest_month_sales": recent_sales,
         "previous_month_sales": prev_sales,
         "latest_month_mom": recent_sales / prev_sales - 1 if prev_sales > 0 else np.nan,
+        "latest_month_yoy": recent_sales / prior_year_sales - 1 if prior_year_sales > 0 else np.nan,
         "customer_fields_present": customer_fields_present,
-        "customer_count_available": "customer_count" in df.columns and df["customer_count"].notna().any(),
-        "resource_cost_available": any(c in df.columns for c in ["channel_cost", "activity_cost", "sales_cost"]),
+        "customer_count_available": customer_count_available,
+        "customer_aum_available": customer_aum_available,
+        "resource_cost_available": bool(resource_cost_fields),
+        "resource_cost_fields": resource_cost_fields,
     }
 
-
 def management_watchlist(df: pd.DataFrame) -> pd.DataFrame:
-    """Rank a small number of management attention items, not a generic KPI dump."""
+    """Rank a concise list of management attention items using explicit review thresholds."""
     m = management_metrics(df)
     if not m:
         return pd.DataFrame()
@@ -253,43 +276,81 @@ def management_watchlist(df: pd.DataFrame) -> pd.DataFrame:
         })
 
     if m["net_flow_rate"] < 0:
-        add("P1", "资金留存与赎回", f"全样本净流入率为 {m['net_flow_rate']:.1%}",
-            "按总行和产品拆解净流出来源，优先安排存量客户陪伴和赎回原因回访",
-            "净流入率、赎回率、期末保有变化", "累计净流入为负，销售规模不能代表保有质量")
+        add("P1", "资金留存与赎回",
+            f"全样本净流入率为 {m['net_flow_rate']:.1%}",
+            "按总行、产品和客群拆解净流出来源，优先安排存量客户陪伴和赎回原因回访",
+            "净流入率、赎回率、期末保有变化、持有期限",
+            "累计净流入为负，销售规模不能代表保有质量")
+    if m["redemption_rate"] >= 0.90:
+        add("P1", "高赎回压力",
+            f"累计赎回额 / 销售额为 {m['redemption_rate']:.1%}",
+            "拆解赎回集中银行、产品和客群，核实业绩、到期、资金用途和客户体验原因",
+            "赎回率、净流入率、赎回集中度、大额赎回预警",
+            "赎回额相对销售额偏高；阈值需结合业务品类校准")
     if m["top3_bank_share"] >= 0.75:
-        add("P1", "合作银行集中度", f"前三家总行贡献 {m['top3_bank_share']:.1%} 销售",
-            "制定核心总行维护计划，同时建立第二梯队银行培育清单",
-            "前三家总行销售占比、净流入占比、保有占比", "单一或少数渠道变化可能显著影响部门整体")
+        add("P1", "合作银行集中度",
+            f"前三家总行贡献 {m['top3_bank_share']:.1%} 销售",
+            "制定核心总行维护计划，同时培育第二梯队；核心行出现准入、费率或合作策略变化时准备替代方案",
+            "前三家总行销售 / 净流入 / 保有占比，第二梯队贡献",
+            "少数渠道变化可能显著影响部门整体")
+    if m["top3_branch_share"] >= 0.30:
+        add("P2", "分支行贡献集中",
+            f"前三家分支行贡献 {m['top3_branch_share']:.1%} 销售",
+            "复盘头部分支行的客群、产品和人员打法，并检查其增长能否复制；避免业绩过度依赖个别网点",
+            "前三家分支行贡献、活跃网点率、单网点净流入",
+            "少数网点对整体贡献较高")
     if m["product_hhi"] >= 0.35 or m["top_product_share"] >= 0.60:
-        add("P2", "产品结构集中", f"产品类型 HHI={m['product_hhi']:.2f}，最大类型占比 {m['top_product_share']:.1%}",
-            "检查集中原因、银行准入和客户需求，确定是否需要补齐产品梯队",
-            "产品类型销售份额、净流入份额、可售产品覆盖", "集中度高会提高对单一产品类型的依赖")
-    if pd.notna(m["latest_month_mom"]) and m["latest_month_mom"] <= -0.15:
-        add("P1", "最新月销售下滑", f"最新月份销售环比下降 {m['latest_month_mom']:.1%}",
-            "拆分银行、分支行、产品与活动，判断季节性、基数和异常流失",
-            "销售环比、同月同比、重点机构贡献", "最新月销售显著低于上月")
+        add("P2", "产品结构集中",
+            f"产品类型 HHI={m['product_hhi']:.2f}，最大类型占比 {m['top_product_share']:.1%}",
+            "检查集中原因、银行准入和客群需求，确定是否需要补齐产品梯队；不以平均铺产品代替适配",
+            "产品类型销售 / 净流入 / 保有份额、可售产品覆盖、产品赎回率",
+            "集中度高会提高对单一产品类型的依赖")
+    if pd.notna(m["latest_month_yoy"]) and m["latest_month_yoy"] <= -0.20:
+        add("P1", "最新月销售同比下降",
+            f"最新月份销售同比下降 {abs(m['latest_month_yoy']):.1%}",
+            "按总行、分支行、产品和客群拆解下降来源，区分市场变化、去年高基数、产品业绩和渠道活动",
+            "销售同比、净流入同比、重点对象贡献、赎回率",
+            "同比降幅超过20%触发管理复核；该阈值应结合部门历史波动校准")
+    elif pd.notna(m["latest_month_mom"]) and m["latest_month_mom"] <= -0.15:
+        add("P2", "最新月销售环比下降",
+            f"最新月份销售环比下降 {abs(m['latest_month_mom']):.1%}",
+            "先核实季节性、月内确认节奏和上月活动基数，再拆解银行、分支行和产品",
+            "销售环比、同月同比、重点机构贡献",
+            "环比下降15%作为观察阈值，不单独等同经营恶化")
     if not m["customer_fields_present"]:
-        add("P2", "客群数据缺口", "当前经营数据没有客群分类字段",
-            "补充经授权的聚合客群规模、资产分层、风险偏好和客户来源数据",
-            "客群数、客群保有、客群净流入、分层转化", "缺少客群维度，无法验证客群深耕机会")
+        add("P2", "客群数据缺口",
+            "当前经营数据没有客群分类字段",
+            "补充经授权的聚合客群规模、资产分层、风险偏好、来源和客户活跃数据",
+            "客群数、客群保有、客群净流入、分层转化",
+            "缺少客群维度，无法验证深耕客群和客户渗透空间")
     elif not m["customer_count_available"]:
-        add("P2", "客群规模口径不完整", "已有客群标签或销售记录，但缺少客户人数快照",
-            "补充客群客户数、活跃客户数、新增客户数；有条件时补充客群资产保有和可触达客群总量",
+        add("P2", "客群规模口径不完整",
+            "已有客群标签或销售记录，但缺少客户人数快照",
+            "补充客群客户数、活跃客户数和新增客户数；具备可触达客群分母后再计算渗透率",
             "客户人数占比、活跃率、新增客户、客群保有、客群渗透率（具备分母后）",
-            "只有客群标签和销售额不能计算客户占比、渗透率或客群资产空间")
+            "只有客群标签和销售额不能计算客户占比或渗透率")
+    elif not m["customer_aum_available"]:
+        add("P2", "客群资产口径不完整",
+            "有客群人数，但没有客群资产保有快照",
+            "补充按客群 / 月 / 组织汇总的资产保有，并明确跨产品去重方式",
+            "客群资产占比、单客资产、客群净流入和保有变化",
+            "缺少客群资产分布，无法比较客群资产深度")
     if not m["resource_cost_available"]:
-        add("P2", "资源投入产出不可衡量", "未提供渠道费用、活动成本或人力投入字段",
-            "先在重点试点记录活动费用、渠道费用和团队投入，再计算单位成本产出",
-            "单位获客成本、单位净流入成本、投入产出比", "仅凭销售额无法判断渠道经营利润和资源效率")
+        add("P2", "资源投入产出不可衡量",
+            "未提供有效的渠道费用、活动成本或销售成本数值",
+            "对重点试点记录渠道费用、活动成本、人力工时和有效客户数，再计算单位成本产出",
+            "单位获客成本、单位净流入成本、单网点产出、投入产出比",
+            "仅凭销售额无法判断渠道经营利润和资源效率")
     if not items:
-        add("P2", "保持经营质量", "当前规则未触发明显集中或净流出预警",
+        add("P2", "保持经营质量",
+            "当前规则未触发明显集中或净流出预警",
             "按月复盘销售、净流入、保有、产品与客群结构，不以单月冲量代替持续经营",
-            "同比、环比、净流入率、重点对象执行进度", "规则未触发不代表没有潜在风险")
+            "同比、环比、净流入率、重点对象执行进度",
+            "规则未触发不代表不存在潜在风险")
     priority_rank = {"P1": 0, "P2": 1, "P3": 2}
-    return pd.DataFrame(items).assign(_rank=lambda x: x["优先级"].map(priority_rank)).sort_values(
-        ["_rank", "关注事项"]
-    ).drop(columns="_rank").reset_index(drop=True)
-
+    return pd.DataFrame(items).assign(
+        _rank=lambda x: x["优先级"].map(priority_rank)
+    ).sort_values(["_rank", "关注事项"]).drop(columns="_rank").reset_index(drop=True)
 
 def monthly_trend(df: pd.DataFrame, group: str | None = None) -> pd.DataFrame:
     if group:
@@ -557,7 +618,7 @@ def create_labels(df: pd.DataFrame, dimension: str = "province") -> pd.DataFrame
 
 
 def opportunity_levers(df: pd.DataFrame, dimension: str = "bank") -> pd.DataFrame:
-    """Return executable growth directions per object, independent of the composite score."""
+    """Create object-specific growth levers using segment, channel, product and retention evidence."""
     _check_dimension(dimension)
     if df.empty or dimension not in df.columns:
         return pd.DataFrame()
@@ -568,7 +629,14 @@ def opportunity_levers(df: pd.DataFrame, dimension: str = "bank") -> pd.DataFram
         for entity, part in df.groupby(dimension, dropna=False)
     }, dtype=float)
     median_branches = float(branch_counts.median()) if len(branch_counts) else 0.0
-    customer_dimensions = [c for c in CUSTOMER_DIMENSIONS if c in df.columns and df[c].notna().any()]
+    customer_dimension_order = [
+        "customer_segment", "customer_asset_band", "customer_age_band",
+        "risk_tolerance", "customer_source",
+    ]
+    customer_dimensions = [
+        c for c in customer_dimension_order
+        if c in df.columns and df[c].notna().any()
+    ]
 
     for entity, part in df.groupby(dimension, dropna=False):
         sales = float(part.sales_amount.sum())
@@ -576,48 +644,137 @@ def opportunity_levers(df: pd.DataFrame, dimension: str = "bank") -> pd.DataFram
         redemption = float(part.redemption_amount.sum())
         flow_rate = net / sales if sales > 0 else np.nan
         redemption_rate = redemption / sales if sales > 0 else np.nan
-        paths = part[_org_keys(part)].drop_duplicates().shape[0] if _org_keys(part) else 0
+        paths = part[org_columns].drop_duplicates().shape[0] if org_columns else 0
         recent = scenario_reference(part)
         growth = recent.get("sales_yoy", np.nan)
+
         mix = part.groupby("product_type").sales_amount.sum()
         mix_share = mix / float(mix.sum()) if float(mix.sum()) else mix * 0
         hhi = float((mix_share ** 2).sum())
         max_share = float(mix_share.max()) if len(mix_share) else 0.0
+        product_perf = part.groupby("product_type", dropna=False).agg(
+            type_sales=("sales_amount", "sum"),
+            type_net=("net_flow", "sum"),
+            type_redemption=("redemption_amount", "sum"),
+        )
+        if not product_perf.empty:
+            product_perf["sales_share"] = product_perf.type_sales / max(sales, 1.0)
+            product_perf["net_flow_rate"] = np.where(
+                product_perf.type_sales > 0,
+                product_perf.type_net / product_perf.type_sales,
+                np.nan,
+            )
+        product_candidate = None
+        if len(product_perf) > 1:
+            candidates = product_perf[
+                (product_perf.sales_share <= 0.30)
+                & (product_perf.net_flow_rate > (flow_rate + 0.05 if pd.notna(flow_rate) else 0.05))
+            ].sort_values("net_flow_rate", ascending=False)
+            if not candidates.empty:
+                product_candidate = candidates.iloc[0]
 
         if customer_dimensions:
-            customer_field = "customer_segment" if "customer_segment" in customer_dimensions else customer_dimensions[0]
-            segment_count = part[customer_field].dropna().nunique()
-            if segment_count >= 2:
-                customer_fact = f"已覆盖 {segment_count} 个{customer_field}类别；当前数据可观察销售和净流入分布"
-                customer_action = "按客群规模、资产层级、风险承受能力和现有持仓分层；识别低渗透客群，设计差异化投教、产品组合和客户陪伴"
-                customer_kpi = "客群覆盖率、活跃客户率、客群净流入、客群保有、分层转化率"
+            customer_field = customer_dimensions[0]
+            customer_perf = customer_segment_performance(part, customer_field)
+            if len(customer_perf) >= 2:
+                best_net = customer_perf.sort_values("net_flow_rate", ascending=False).iloc[0]
+                if "customer_count" in customer_perf and customer_perf.customer_count.notna().any():
+                    count_total = float(customer_perf.customer_count.fillna(0).sum())
+                    customer_perf["customer_share"] = (
+                        customer_perf.customer_count / count_total if count_total > 0 else np.nan
+                    )
+                    customer_perf["sales_per_customer_index"] = np.where(
+                        customer_perf.customer_share > 0,
+                        customer_perf.sales_share / customer_perf.customer_share,
+                        np.nan,
+                    )
+                    mismatch = customer_perf[
+                        (customer_perf.customer_share >= 0.15)
+                        & (customer_perf.sales_per_customer_index < 0.85)
+                    ].sort_values("sales_per_customer_index")
+                    if not mismatch.empty:
+                        candidate = mismatch.iloc[0]
+                        customer_fact = (
+                            f"{customer_field}={candidate[customer_field]}：客户数占比 "
+                            f"{candidate.customer_share:.1%}，销售贡献占比 {candidate.sales_share:.1%}；"
+                            "销售贡献低于客户人数占比，属于待核查的经营差异"
+                        )
+                        customer_action = (
+                            f"围绕“{candidate[customer_field]}”核查产品适配、客户活跃和服务覆盖；"
+                            "通过客户需求访谈、分层投教和产品组合试点验证差异原因，不直接认定为未渗透市场"
+                        )
+                    else:
+                        candidate = customer_perf.sort_values("sales_share", ascending=False).iloc[0]
+                        customer_fact = (
+                            f"{customer_field}中“{candidate[customer_field]}”销售贡献最高 "
+                            f"（{candidate.sales_share:.1%}）；当前未发现明显的客户人数 / 销售贡献错配"
+                        )
+                        customer_action = (
+                            f"维护“{candidate[customer_field]}”现有客户和转化来源，"
+                            "再从有客户规模且销售贡献相对偏低的分层中筛选试点"
+                        )
+                    customer_kpi = "客户数占比、销售贡献占比、活跃率、客群净流入、客群保有、分层转化率"
+                    customer_gate = (
+                        "客户数为最新聚合快照、销售额为期间流量；销售贡献 / 客户占比只用于筛查，"
+                        "还需控制客群资产差异、适当性和可触达分母"
+                    )
+                else:
+                    customer_fact = (
+                        f"{customer_field}中“{best_net[customer_field]}”净流入率最高 "
+                        f"（{best_net.net_flow_rate:.1%}），销售贡献 {best_net.sales_share:.1%}；"
+                        "目前只有销售和资金流数据"
+                    )
+                    customer_action = (
+                        f"先维护“{best_net[customer_field]}”的现有转化和净流入质量，"
+                        "同时补充客户人数、活跃客户和客群资产快照，再判断是否存在客群深耕空间"
+                    )
+                    customer_kpi = "客群销售份额、净流入率、客户人数、活跃率、客群保有"
+                    customer_gate = "缺少客户人数 / 资产分母，不能推导客户渗透率或客均产出"
+                records.append({
+                    dimension: entity, "发力方向": "客群深耕", "建议优先级": "P1" if "错配" in customer_fact else "P2",
+                    "经营依据": customer_fact,
+                    "具体动作": customer_action,
+                    "核心监控指标": customer_kpi,
+                    "前置条件": customer_gate + "；仅使用经授权的聚合客群数据",
+                })
             else:
-                customer_fact = "目前只识别到单一客群类别，无法进行有效分层比较"
-                customer_action = "先完善客群分类和聚合客户规模数据，再判断深耕重点"
-                customer_kpi = "客群字段完整率、客群数、客群保有"
-            records.append({
-                dimension: entity, "发力方向": "客群深耕", "建议优先级": "P2",
-                "经营依据": customer_fact,
-                "具体动作": customer_action,
-                "核心监控指标": customer_kpi,
-                "前置条件": "仅使用经授权的聚合客群数据；补充客群规模 / 资产 / 风险偏好后再量化渗透空间",
-            })
+                records.append({
+                    dimension: entity, "发力方向": "客群深耕（样本不足）", "建议优先级": "P2",
+                    "经营依据": f"仅识别到一个 {customer_field} 类别，无法进行同组分层对比",
+                    "具体动作": "补齐稳定的客群分类和月末聚合客户数据，再比较不同客群的销售、净流入和保有贡献",
+                    "核心监控指标": "客群分类完整率、客群人数、活跃客户、客群资产、分层净流入",
+                    "前置条件": "需要至少两个可比客群类别及一致统计口径",
+                })
         else:
             records.append({
                 dimension: entity, "发力方向": "客群深耕（待补数据）", "建议优先级": "P2",
                 "经营依据": "缺少客群分类和客群规模字段，不能判断哪类客户存在渗透空间",
-                "具体动作": "补充经授权的客群数量、资产分层、风险偏好、客户来源和活跃客户字段",
-                "核心监控指标": "客群字段完整率、客群数、客群净流入、客群保有、分层转化率",
+                "具体动作": "补充经授权的聚合客群数量、资产层级、风险偏好、客户来源和活跃客户字段",
+                "核心监控指标": "客群字段完整率、客户数、客群净流入、客群保有、分层转化率",
                 "前置条件": "先补充脱敏聚合数据，禁止使用客户姓名、证件号、手机号等直接身份信息",
             })
 
         if paths < median_branches:
-            channel_why = f"实际产生销售的组织路径 {paths} 个，低于当前同组中位数 {median_branches:.0f} 个"
-            channel_action = "先核实银行有效可售网点和准入范围，再选择客群基础较好、人员覆盖可达的网点开展小范围试点"
+            channel_why = (
+                f"当前有销售的组织路径 {paths} 个，低于所选同组中位数 {median_branches:.0f} 个；"
+                "这只是已实现覆盖差距，不代表仍有可售空白网点"
+            )
+            channel_action = "先取得银行有效可售网点 / 产品准入清单；按客群基础、客户经理覆盖和历史转化选择少量网点试点，达到单网点净流入门槛后再复制"
             channel_priority = "P1"
         else:
-            channel_why = f"已有销售组织路径 {paths} 个，不宜只追求铺点；应识别低效网点和高产网点差异"
-            channel_action = "复制高产网点的产品、客户经理和活动打法；对连续低产网点做复盘后再决定资源"
+            if not part.empty:
+                branch_perf = organization_performance(part).sort_values("sales_amount", ascending=False)
+            else:
+                branch_perf = pd.DataFrame()
+            top_branch = branch_perf.iloc[0] if not branch_perf.empty else None
+            channel_why = (
+                f"当前已发生销售的组织路径 {paths} 个，不宜只追求铺点；"
+                + (
+                    f"最高销售分支行贡献 {top_branch.sales_share:.1%}，可进一步拆解头部打法"
+                    if top_branch is not None else "需查看网点产出差异"
+                )
+            )
+            channel_action = "复制高产网点中经验证的产品、客群和客户经理打法；对持续低产网点先诊断原因，再决定培训、活动或退出资源"
             channel_priority = "P2"
         records.append({
             dimension: entity, "发力方向": "渠道扩展与网点提效", "建议优先级": channel_priority,
@@ -627,13 +784,29 @@ def opportunity_levers(df: pd.DataFrame, dimension: str = "bank") -> pd.DataFram
             "前置条件": "必须取得银行可售网点 / 准入 / 客户经理覆盖资料；当前活跃路径不等于全部可拓展网点",
         })
 
-        if hhi >= 0.35 or max_share >= 0.60:
-            product_why = f"产品类型 HHI={hhi:.2f}，最大类型销售占比 {max_share:.1%}，集中度较高"
-            product_action = "按银行客群和准入情况评估产品货架缺口；用固收 / 权益 / 指数 / 养老等产品线建立互补组合，不以简单平均铺产品作为目标"
+        if product_candidate is not None:
+            product_name = str(product_candidate.name)
+            product_why = (
+                f"{product_name}销售占比仅 {product_candidate.sales_share:.1%}，"
+                f"净流入率 {product_candidate.net_flow_rate:.1%} 高于对象整体 {flow_rate:.1%}；"
+                "可作为产品结构试点线索"
+            )
+            product_action = (
+                f"核实{product_name}的准入、客群适配和业绩竞争力；在匹配的银行 / 客群小范围测试，"
+                "以新增净流入和保有贡献而非销售额决定是否扩大"
+            )
             product_priority = "P1"
+        elif hhi >= 0.35 or max_share >= 0.60:
+            product_why = f"产品类型 HHI={hhi:.2f}，最大类型占比 {max_share:.1%}，当前结构较集中"
+            product_action = "先定位集中来自客户需求、银行准入还是产品业绩；补齐互补产品货架并做适配性试点，不以平均铺产品作为目标"
+            product_priority = "P1"
+        elif len(product_perf) <= 1:
+            product_why = "当前对象样本只覆盖一种产品类型，无法从现有销售数据判断结构优化方向"
+            product_action = "取得银行产品准入和客群需求清单后，再判断是否需要补齐其他品类"
+            product_priority = "P2"
         else:
-            product_why = f"产品类型 HHI={hhi:.2f}，最大类型占比 {max_share:.1%}，当前未触发集中度规则"
-            product_action = "检查产品结构是否匹配客群需求及市场环境，优先测试有客户需求证据且银行准入完备的补充品类"
+            product_why = f"产品类型 HHI={hhi:.2f}，最大类型占比 {max_share:.1%}，当前集中度未触发预警"
+            product_action = "结合客群需求和外部市场环境，优先测试净流入质量较好且准入完整的补充品类"
             product_priority = "P2"
         records.append({
             dimension: entity, "发力方向": "优化产品结构", "建议优先级": product_priority,
@@ -644,7 +817,10 @@ def opportunity_levers(df: pd.DataFrame, dimension: str = "bank") -> pd.DataFram
         })
 
         if net < 0 or (pd.notna(flow_rate) and flow_rate < 0.05):
-            retention_why = f"累计净流入 {net:,.0f}，净流入率 {flow_rate:.1%}" if pd.notna(flow_rate) else "销售基数为零，无法计算净流入率"
+            retention_why = (
+                f"累计净流入 {net:,.0f}，净流入率 {flow_rate:.1%}"
+                if pd.notna(flow_rate) else "销售基数为零，无法计算净流入率"
+            )
             retention_action = "按产品和客群拆解赎回来源，开展原因归因、投后陪伴和持有行为分析；建立大额赎回预警机制"
             retention_priority = "P1"
         else:
@@ -679,8 +855,6 @@ def opportunity_levers(df: pd.DataFrame, dimension: str = "bank") -> pd.DataFram
     return pd.DataFrame(records).assign(
         _rank=lambda x: x["建议优先级"].map(priority_rank)
     ).sort_values(["_rank", dimension, "发力方向"]).drop(columns="_rank").reset_index(drop=True)
-
-
 
 def opportunity_table(df: pd.DataFrame, dimension: str = "province") -> pd.DataFrame:
     """Peer-relative screening score; not addressable market or revenue potential."""
@@ -734,7 +908,7 @@ def scenario_projection(
     assumptions: dict[str, tuple[float, float]] | None = None,
     external_adjustments: dict[str, tuple[float, float]] | None = None,
 ) -> pd.DataFrame:
-    """Scenario arithmetic using a 12-month operating base plus documented external assumptions."""
+    """Scenario arithmetic; positive flows use growth, non-positive flows use margin changes."""
     if years < 1 or years > 5:
         raise ValueError("years must be between 1 and 5")
     if df.empty:
@@ -744,28 +918,46 @@ def scenario_projection(
     ).sort_values("month").tail(12)
     base_net, base_sales = float(monthly.net_flow.sum()), float(monthly.sales.sum())
     base_months = int(monthly.month.nunique())
+    base_net_rate = base_net / base_sales if base_sales > 0 else 0.0
+    net_mode = "amount_growth" if base_net > 0 else "flow_rate_delta_pp"
     scenarios = assumptions or {
         "谨慎": (-0.05, -0.04), "基准": (0.03, 0.03), "乐观": (0.10, 0.08)
     }
     impacts = external_adjustments or {}
     rows = []
-    for name, (net_growth, sales_growth) in scenarios.items():
+    for name, (net_assumption, sales_growth) in scenarios.items():
         net_impact, sales_impact = impacts.get(name, (0.0, 0.0))
-        effective_net_growth = float(np.clip(net_growth + net_impact, -0.90, 1.00))
+        effective_net_assumption = float(np.clip(net_assumption + net_impact, -0.90, 1.00))
         effective_sales_growth = float(np.clip(sales_growth + sales_impact, -0.90, 1.00))
         for year in range(1, years + 1):
+            projected_sales = base_sales * (1 + effective_sales_growth) ** year
+            if net_mode == "amount_growth":
+                projected_net_flow = base_net * (1 + effective_net_assumption) ** year
+            else:
+                projected_net_rate = float(np.clip(
+                    base_net_rate + effective_net_assumption * year, -1.0, 1.0
+                ))
+                projected_net_flow = projected_sales * projected_net_rate
+            if net_mode == "amount_growth":
+                projected_net_rate = (
+                    projected_net_flow / projected_sales if projected_sales > 0 else np.nan
+                )
             rows.append({
                 "scenario": name,
                 "year": year,
-                "projected_net_flow": base_net * (1 + effective_net_growth) ** year,
-                "projected_sales": base_sales * (1 + effective_sales_growth) ** year,
-                "assumption_net_growth": net_growth,
+                "projected_net_flow": projected_net_flow,
+                "projected_sales": projected_sales,
+                "projected_net_flow_rate": projected_net_rate,
+                "net_flow_projection_mode": net_mode,
+                "assumption_net_growth": net_assumption,
                 "assumption_sales_growth": sales_growth,
                 "external_net_impact": net_impact,
                 "external_sales_impact": sales_impact,
-                "effective_net_growth": effective_net_growth,
+                "effective_net_growth": effective_net_assumption,
                 "effective_sales_growth": effective_sales_growth,
+                "base_net_flow_rate": base_net_rate,
                 "base_window": "最近12个月",
                 "base_months": base_months,
             })
     return pd.DataFrame(rows)
+

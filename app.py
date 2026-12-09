@@ -194,7 +194,8 @@ def load_data() -> tuple[pd.DataFrame, str]:
         uploaded = st.sidebar.file_uploader("上传销售明细", type=["csv", "xlsx"])
         if uploaded is None:
             st.info("请在左侧上传 CSV 或 Excel 文件。系统会先校验字段，再生成经营看板。")
-            st.markdown("**推荐字段：** 日期、总行、分支行、省份、产品、产品类型、销售额、赎回额、净流入、期末保有。")
+            st.markdown("**必需字段：** 日期、总行、分支行、省份、产品、产品类型、销售额、赎回额、净流入、期末保有。")
+            st.caption("增强分析可选：客群分类 / 年龄段 / 资产分层 / 风险偏好 / 客户来源、客户数 / 活跃客户 / 新增客户 / 客群保有，以及渠道费用 / 活动费用。")
             st.stop()
         try:
             raw = pd.read_csv(uploaded) if uploaded.name.lower().endswith(".csv") else pd.read_excel(uploaded)
@@ -446,7 +447,7 @@ with tab_history:
         o3.metric("当前层级期末保有", money(org_kpi["aum"]))
         o4.metric("覆盖分支机构", f"{org_kpi['branches']:,} 家")
 
-        org_compare_source = filter_scope(df_raw, org_bank, org_province, org_branch)
+        org_compare_source = filter_scope(history_scope, org_bank, org_province, org_branch)
         with st.expander("当前组织范围｜同比 / 环比变化"):
             month_compare = compare_periods(
                 org_compare_source,
@@ -840,6 +841,8 @@ with tab_strategy:
             {"指标": "月度净流入环比波动（标准差）", "当前观察值": f"{ref['net_flow_mom_volatility']:.1%}" if pd.notna(ref["net_flow_mom_volatility"]) else "样本不足"},
         ])
         st.dataframe(basis, use_container_width=True, hide_index=True)
+        if ref["months_in_recent_window"] < 12:
+            st.warning("最近12个月窗口尚未覆盖完整12个月，当前经营基数不完整；不建议据此制定年度增长承诺。")
         if not ref["has_24m_comparison"]:
             st.warning("当前数据不足24个月，不能形成完整的最近12个月与此前12个月同比基准；请降低情景置信度，避免把年化假设当作趋势。")
     st.caption("最近12个月是推演基数。销售同比和月度波动用于校准情景范围，不构成统计预测，也不能替代对季节性、产品业绩和银行活动的分析。")
@@ -939,7 +942,28 @@ with tab_strategy:
     sales_vol = float(sales_vol) if pd.notna(sales_vol) else 0.08
     net_vol = float(net_vol) if pd.notna(net_vol) else max(sales_vol, 0.08)
     sales_center = float(np.clip(sales_anchor, -0.20, 0.20)) if pd.notna(sales_anchor) else 0.03
-    net_center = float(np.clip(net_anchor, -0.20, 0.20)) if pd.notna(net_anchor) else 0.00
+    strategy_management = management_metrics(df)
+    net_flow_amount_mode = ref.get("recent_12m_net_flow", 0.0) > 0
+    net_center = (
+        float(np.clip(net_anchor, -0.20, 0.20))
+        if net_flow_amount_mode and pd.notna(net_anchor) else 0.00
+    )
+    net_slider_label = (
+        "净流入额年增长率" if net_flow_amount_mode else "净流入率年度变化（百分点）"
+    )
+    net_basis_evidence = (
+        (
+            f"最近12个月净流入额同比锚点 {net_center:+.1%}"
+            if pd.notna(net_anchor) else "净流入额同比基数不足，净流入额增速暂以0%为中性起点"
+        )
+        if net_flow_amount_mode else
+        (
+            f"最近12个月净流入率 {ref['recent_12m_net_flow_rate']:.1%}；"
+            "情景参数表示净流入率年度百分点变化"
+            if pd.notna(ref["recent_12m_net_flow_rate"]) else
+            "最近12个月净流入率样本不足；情景参数表示净流入率年度百分点变化"
+        )
+    )
 
     def bounded_default(value, lower, upper):
         return round(float(np.clip(value, lower, upper)), 2)
@@ -947,9 +971,63 @@ with tab_strategy:
     cautious_sales_default = bounded_default(sales_center - max(0.5 * sales_vol, 0.03), -0.30, 0.10)
     base_sales_default = bounded_default(sales_center, -0.10, 0.20)
     optimistic_sales_default = bounded_default(sales_center + max(0.5 * sales_vol, 0.03), 0.00, 0.35)
-    cautious_net_default = bounded_default(net_center - max(0.5 * net_vol, 0.03), -0.30, 0.10)
-    base_net_default = bounded_default(net_center, -0.10, 0.20)
-    optimistic_net_default = bounded_default(net_center + max(0.5 * net_vol, 0.03), 0.00, 0.35)
+    if net_flow_amount_mode:
+        cautious_net_default = bounded_default(net_center - max(0.5 * net_vol, 0.03), -0.30, 0.10)
+        base_net_default = bounded_default(net_center, -0.10, 0.20)
+        optimistic_net_default = bounded_default(net_center + max(0.5 * net_vol, 0.03), 0.00, 0.35)
+    else:
+        # For a zero or negative base, a rate delta is more meaningful than growth of a signed amount.
+        cautious_net_default, base_net_default, optimistic_net_default = -0.03, 0.00, 0.03
+
+    scenario_driver_rows = [
+        {
+            "情景驱动": "历史销售趋势",
+            "当前证据": f"近12个月同比 {sales_center:+.1%}；月度环比波动 {sales_vol:.1%}",
+            "谨慎假设": "销售趋势较历史锚点下移半个波动单位",
+            "基准假设": "围绕历史同比锚点运行",
+            "乐观假设": "在历史锚点上改善半个波动单位，须由试点验证",
+        },
+        {
+            "情景驱动": "资金质量",
+            "当前证据": f"近12个月净流入率 {ref['recent_12m_net_flow_rate']:.1%}" if pd.notna(ref["recent_12m_net_flow_rate"]) else "净流入率样本不足",
+            "谨慎假设": "赎回压力上升、净流入率走弱",
+            "基准假设": "净流入率大体稳定",
+            "乐观假设": "靠客户陪伴和产品匹配改善净流入率",
+        },
+        {
+            "情景驱动": "总行依赖",
+            "当前证据": f"前三家总行销售占比 {strategy_management['top3_bank_share']:.1%}",
+            "谨慎假设": "核心合作行节奏放缓或准入 / 费用政策变化",
+            "基准假设": "现有核心合作关系维持",
+            "乐观假设": "核心行深耕并带动第二梯队贡献",
+        },
+        {
+            "情景驱动": "产品结构",
+            "当前证据": f"产品类型 HHI {strategy_management['product_hhi']:.2f}；最大类型占比 {strategy_management['top_product_share']:.1%}",
+            "谨慎假设": "集中品类遇到业绩或需求逆风",
+            "基准假设": "维持可售货架并做适度优化",
+            "乐观假设": "多产品线适配客群，结构优化得到净流入验证",
+        },
+        {
+            "情景驱动": "客群与资源",
+            "当前证据": (
+                "已具备客群人数" if strategy_management["customer_count_available"]
+                else ("已有客群标签但缺客群人数" if strategy_management["customer_fields_present"] else "缺少客群分层字段")
+            ) + ("；已记录部分费用字段" if strategy_management["resource_cost_available"] else "；缺少费用数据"),
+            "谨慎假设": "不扩大未证明有效的客群 / 活动投入",
+            "基准假设": "小范围做客群分层和网点效率试点",
+            "乐观假设": "仅扩大已验证的高转化客群和高效率网点",
+        },
+        {
+            "情景驱动": "外部环境",
+            "当前证据": f"{verified_count} 条外部信号已核验并量化",
+            "谨慎假设": "采用外部信号的谨慎影响值",
+            "基准假设": "采用基准影响值；无量化信号时为零调整",
+            "乐观假设": "采用外部信号的乐观影响值，且需经营数据验证传导",
+        },
+    ]
+    st.dataframe(pd.DataFrame(scenario_driver_rows), use_container_width=True, hide_index=True)
+    st.caption("情景假设同时参考历史趋势、月度波动、渠道和产品集中度、客群 / 资源数据可得性及外部信号。未完成量化的外部事实不会直接改变增长参数。")
 
     years = st.slider("推演年数", 2, 3, 3, key="strategy_years")
     base_columns = st.columns(3)
@@ -957,28 +1035,28 @@ with tab_strategy:
         st.markdown("**谨慎情景｜防守与修复**")
         st.write(
             f"依据：历史销售同比锚点 {sales_center:+.1%}，月度销售波动约 {sales_vol:.1%}；"
-            "假设主要合作银行销售放缓、赎回压力抬升或产品优势减弱。"
+            f"{net_basis_evidence}。假设主要合作银行销售放缓、赎回压力抬升或产品优势减弱。"
         )
         st.write("策略：守住核心总行和存量保有；优先处理净流出、赎回和低效网点；控制未经验证的新区域和活动投入。")
-        cautious_net = st.slider("谨慎｜净流入年变化率", -0.30, 0.10, cautious_net_default, 0.01, key="cautious_net")
+        cautious_net = st.slider(f"谨慎｜{net_slider_label}", -0.30, 0.10, cautious_net_default, 0.01, key="cautious_net")
         cautious_sales = st.slider("谨慎｜销售年变化率", -0.30, 0.10, cautious_sales_default, 0.01, key="cautious_sales")
     with base_columns[1]:
         st.markdown("**基准情景｜结构优化与选择性增长**")
         st.write(
-            f"依据：以最近12个月同比锚点为中心（销售 {sales_center:+.1%}、净流入 {net_center:+.1%}）；"
+            f"依据：销售同比锚点 {sales_center:+.1%}；{net_basis_evidence}。"
             "假设外部环境不出现重大单边冲击，渠道准入和资源维持现状。"
         )
         st.write("策略：挑选增长、净流入质量较好的银行 / 区域 / 产品试点；同步补充客群分层和网点效率指标；按季度复盘后复制。")
-        base_net = st.slider("基准｜净流入年变化率", -0.10, 0.20, base_net_default, 0.01, key="base_net")
+        base_net = st.slider(f"基准｜{net_slider_label}", -0.10, 0.20, base_net_default, 0.01, key="base_net")
         base_sales = st.slider("基准｜销售年变化率", -0.10, 0.20, base_sales_default, 0.01, key="base_sales")
     with base_columns[2]:
         st.markdown("**乐观情景｜验证后扩张**")
         st.write(
-            f"依据：在历史锚点上增加半个历史波动单位（销售约 {max(0.5 * sales_vol, 0.03):.1%}）；"
-            "同时假设重点产品表现、银行合作意愿和客群转化均得到实际验证。"
+            f"依据：在历史销售同比锚点上增加半个历史波动单位（销售约 {max(0.5 * sales_vol, 0.03):.1%}）；"
+            f"{net_basis_evidence}。同时假设重点产品表现、银行合作意愿和客群转化均得到实际验证。"
         )
         st.write("策略：扩大通过准入与适当性审核的产品货架；复制高效网点和客群打法；增加资源必须与新增净流入、保有和客户质量挂钩。")
-        optimistic_net = st.slider("乐观｜净流入年变化率", 0.00, 0.35, optimistic_net_default, 0.01, key="optimistic_net")
+        optimistic_net = st.slider(f"乐观｜{net_slider_label}", 0.00, 0.35, optimistic_net_default, 0.01, key="optimistic_net")
         optimistic_sales = st.slider("乐观｜销售年变化率", 0.00, 0.35, optimistic_sales_default, 0.01, key="optimistic_sales")
 
     assumptions = {
@@ -995,13 +1073,18 @@ with tab_strategy:
         for col, scenario_name in zip(summary_cols, ["谨慎", "基准", "乐观"]):
             row = effective[effective.scenario == scenario_name].iloc[0]
             col.metric(
-                f"{scenario_name}｜有效净流入年变化率",
+                f"{scenario_name}｜有效{net_slider_label}",
                 f"{row.effective_net_growth:+.1%}",
                 delta=f"外部调整 {row.external_net_impact:+.1%}",
             )
+        st.caption(
+            "净流入基数为正时，按净流入额增长率复合推演；净流入基数为零或负时，改按净流入率年度百分点变化推演，避免对负数净流入套用普通增长率。"
+            if not net_flow_amount_mode else
+            "当前最近12个月净流入为正，按净流入额年增速复合推演；仍需留意产品结构和市场变化。"
+        )
         proj_fig = px.line(
             projection, x="year", y="projected_net_flow", color="scenario", markers=True,
-            labels={"year": "未来年份", "projected_net_flow": "推演净流入", "scenario": "情景"},
+            labels={"year": "未来年份", "projected_net_flow": "推演净流入额", "scenario": "情景"},
         )
         proj_fig.update_layout(height=330, margin=dict(t=10, l=10, r=10, b=10))
         st.plotly_chart(proj_fig, use_container_width=True)
@@ -1012,7 +1095,23 @@ with tab_strategy:
         sales_fig.update_layout(height=300, margin=dict(t=10, l=10, r=10, b=10))
         st.plotly_chart(sales_fig, use_container_width=True)
         with st.expander("查看逐年推演、增长假设和外部调整拆解"):
-            st.dataframe(projection, use_container_width=True, hide_index=True)
+            projection_view = projection.rename(columns={
+                "scenario": "情景", "year": "年份",
+                "projected_sales": "推演销售额",
+                "projected_net_flow": "推演净流入额",
+                "projected_net_flow_rate": "推演净流入率",
+                "net_flow_projection_mode": "净流入推演方法",
+                "assumption_net_growth": f"假设{net_slider_label}",
+                "effective_net_growth": f"有效{net_slider_label}",
+                "assumption_sales_growth": "假设销售年增长率",
+                "effective_sales_growth": "有效销售年增长率",
+                "external_net_impact": "外部净流入调整（百分点）",
+                "external_sales_impact": "外部销售调整（百分点）",
+                "base_net_flow_rate": "最近12个月基准净流入率",
+                "base_window": "推演基数窗口",
+                "base_months": "基数覆盖月份",
+            })
+            st.dataframe(projection_view, use_container_width=True, hide_index=True)
 
     st.markdown("#### 第四步｜三年战略路线图")
     strategy_plan = pd.DataFrame([
@@ -1027,6 +1126,46 @@ with tab_strategy:
          "第三年｜重配": "固化重点银行战略合作机制；建设持续客群运营、投研陪伴和产品组合能力"},
     ])
     st.dataframe(strategy_plan, use_container_width=True, hide_index=True)
+
+    st.markdown("#### 战略发力矩阵｜按经营抓手拆解")
+    strategy_pillars = pd.DataFrame([
+        {
+            "经营抓手": "核心总行与第二梯队",
+            "谨慎情景": "保核心合作关系，识别合同 / 费用 / 准入变化；暂停低证据拓展",
+            "基准情景": "为核心行制定联合经营计划，同时培育2–3家有明确准入和客群基础的第二梯队",
+            "乐观情景": "把已验证的高效产品与客群方案扩展到更多分支机构，争取总行级联合经营资源",
+            "复盘指标": "总行销售 / 净流入 / 保有贡献、第二梯队贡献、合作条件变化",
+        },
+        {
+            "经营抓手": "客群深耕",
+            "谨慎情景": "优先稳住高赎回和低活跃客群，强化投后陪伴，不以短期冲量拉新",
+            "基准情景": "选择有客户人数、资产和适当性依据的2–3类重点客群，做产品与服务小试点",
+            "乐观情景": "只有在客群转化、净流入和持有质量连续改善后，扩大客群运营和场景合作",
+            "复盘指标": "客群人数、活跃率、新增客户、客群资产、分层净流入和持有期限",
+        },
+        {
+            "经营抓手": "产品结构",
+            "谨慎情景": "检查集中品类的业绩、风险和赎回；避免单一产品或单一市场风格依赖",
+            "基准情景": "按银行准入与客群需求优化固收 / 权益 / 指数 / 养老产品组合",
+            "乐观情景": "建立跨产品线组合方案，并以客户保有、净流入和风险适配结果决定扩面",
+            "复盘指标": "类型销售 / 净流入 / 保有份额、产品准入覆盖、产品赎回率",
+        },
+        {
+            "经营抓手": "分支行网络",
+            "谨慎情景": "清理低效活动和无效网点投入，把人力转向高质量活跃网点",
+            "基准情景": "用有效可售网点清单筛选试点，复制头部网点的客群、产品和客户经理打法",
+            "乐观情景": "对达到转化和净流入门槛的网点逐批复制，不一次性全量铺开",
+            "复盘指标": "有效可售网点数、活跃网点率、单网点销售、单网点净流入",
+        },
+        {
+            "经营抓手": "资源与风险控制",
+            "谨慎情景": "设预算上限和暂停条件，先守存量、解决赎回及合规问题",
+            "基准情景": "小步投入，季度复盘单位新增净流入成本和负责人执行进度",
+            "乐观情景": "在成本口径可审计、合规和适当性通过后，阶段性增加预算与人员",
+            "复盘指标": "渠道 / 活动费用、投入工时、单位获客成本、单位净流入成本、合规事件",
+        },
+    ])
+    st.dataframe(strategy_pillars, use_container_width=True, hide_index=True)
 
     st.markdown("#### 第五步｜回接前置机会与执行优先级")
     strategy_dimension_label = st.selectbox(
@@ -1129,12 +1268,11 @@ with tab_management:
         with data_need_col2:
             st.markdown("**判断资源投入产出**")
             if manager["resource_cost_available"]:
-                cost_columns = [c for c in ["channel_cost", "activity_cost", "sales_cost"] if c in df.columns]
-                total_cost = float(df[cost_columns].fillna(0).sum().sum())
-                cost1, cost2 = st.columns(2)
-                cost1.metric("已记录费用合计", money(total_cost))
-                cost2.metric("销售额 / 已记录费用", f"{(float(df.sales_amount.sum()) / total_cost):.1f}x" if total_cost > 0 else "无法计算")
-                st.caption("请先确认费用字段是否按组织 / 月份 / 产品唯一计量，避免多产品行重复记录费用。该比值不是利润率。")
+                st.write("已提供费用字段：" + "、".join(manager["resource_cost_fields"]))
+                st.info(
+                    "费用数据已上传，但在确认唯一计量粒度、分摊规则和是否跨产品重复前，工作台不会直接汇总成本或计算投入产出比。"
+                    "请先按总行 / 月份 / 活动或其他唯一业务键去重，再进入资源效率评估。"
+                )
             else:
                 st.warning("没有渠道费用、活动费用或销售成本字段，暂时不能评价单位资源产出。")
                 st.write("建议为重点试点记录活动费用、渠道费用、人力投入、有效客户数和新增净流入。")
@@ -1181,10 +1319,23 @@ with tab_quality:
         "date", "bank", "province", "branch", "product", "product_type",
         "sales_amount", "redemption_amount", "net_flow", "end_aum",
     ]
+    optional_fields = [
+        "customer_segment", "customer_age_band", "customer_asset_band",
+        "risk_tolerance", "customer_source", "customer_count",
+        "active_customer_count", "new_customer_count", "customer_asset_aum",
+        "channel_cost", "activity_cost", "sales_cost",
+    ]
+    all_fields = required_fields + optional_fields
     completeness = pd.DataFrame({
-        "字段": required_fields,
-        "非空记录数": [int(df[col].notna().sum()) if col in df.columns else 0 for col in required_fields],
-        "完整率": [float(df[col].notna().mean()) if col in df.columns else 0.0 for col in required_fields],
+        "字段": all_fields,
+        "字段类别": ["必需" if col in required_fields else "可选增强" for col in all_fields],
+        "字段状态": [
+            "已提供" if col in df.columns and df[col].notna().any()
+            else ("列存在但无有效值" if col in df.columns else "未提供")
+            for col in all_fields
+        ],
+        "非空记录数": [int(df[col].notna().sum()) if col in df.columns else 0 for col in all_fields],
+        "完整率": [float(df[col].notna().mean()) if col in df.columns else 0.0 for col in all_fields],
     })
     completeness["完整率"] = completeness["完整率"].map(lambda v: f"{v:.1%}")
     st.dataframe(completeness, use_container_width=True, hide_index=True)

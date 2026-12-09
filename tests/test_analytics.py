@@ -9,6 +9,7 @@ from src.analytics import (
     grouped_performance,
     kpi_summary,
     latest_month_comparison,
+    management_metrics,
     management_watchlist,
     opportunity_levers,
     opportunity_table,
@@ -184,6 +185,31 @@ def test_scenario_projection_applies_external_adjustments():
     assert first.effective_sales_growth == pytest.approx(0.04)
     assert first.projected_net_flow == pytest.approx(base.net_flow.sum() * 1.12)
     assert first.projected_sales == pytest.approx(base.sales_amount.sum() * 1.04)
+
+
+def test_scenario_projection_handles_nonpositive_net_flow_with_margin_changes():
+    clean = clean_demo()
+    clean["net_flow"] = -clean["sales_amount"] * 0.08
+    assumptions = {
+        "谨慎": (-0.03, 0.00),
+        "基准": (0.00, 0.02),
+        "乐观": (0.04, 0.05),
+    }
+    result = scenario_projection(clean, years=2, assumptions=assumptions)
+    first = result[(result.scenario == "谨慎") & (result.year == 1)].iloc[0]
+    base = clean.groupby("month")[["sales_amount", "net_flow"]].sum().tail(12)
+    base_rate = base.net_flow.sum() / base.sales_amount.sum()
+    assert first.net_flow_projection_mode == "flow_rate_delta_pp"
+    assert first.projected_net_flow_rate == pytest.approx(base_rate - 0.03)
+    assert first.projected_net_flow == pytest.approx(first.projected_sales * (base_rate - 0.03))
+
+
+def test_management_cost_presence_requires_nonempty_numeric_values():
+    clean = clean_demo()
+    clean["channel_cost"] = float("nan")
+    metrics = management_metrics(clean)
+    assert metrics["resource_cost_available"] is False
+    assert metrics["resource_cost_fields"] == []
 
 
 def test_invalid_dimension_rejected():
