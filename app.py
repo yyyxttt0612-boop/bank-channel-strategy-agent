@@ -991,261 +991,331 @@ update_col.markdown(
     unsafe_allow_html=True,
 )
 
-kpi = kpi_summary(df)
-render_kpi_cards(df, kpi)
-st.markdown("## 本期经营结论｜3 条判断 + 2 项待决策")
-st.caption(
-    "先看本期最重要的经营判断和待决策事项。结论基于当前筛选范围和已提供字段；"
-    "缺少银行内部数据、准入数据或费用归因时，不作越界推断。"
-)
-home_metrics = management_metrics(df)
-product_summary = grouped_performance(df, "product_type")
-if not product_summary.empty:
-    product_summary["sales_share"] = product_summary.sales_amount / max(
-        float(product_summary.sales_amount.sum()), 1.0
-    )
-    top_sales_type = product_summary.sort_values("sales_amount", ascending=False).iloc[0]
-    flow_candidates = product_summary[product_summary.sales_amount > 0].dropna(
-        subset=["net_flow_rate"]
-    )
-    top_flow_type = (
-        flow_candidates.sort_values("net_flow_rate", ascending=False).iloc[0]
-        if not flow_candidates.empty else None
-    )
-else:
-    top_sales_type = None
-    top_flow_type = None
-low_share_quality = product_quality_opportunities(df)
-
-bridge = aum_bridge_reconciliation(df)
-branch_summary = organization_performance(df).sort_values(
-    "sales_amount", ascending=False
-)
-flow_rate = home_metrics["net_flow_rate"] if home_metrics else 0.0
-redemption_rate = home_metrics["redemption_rate"] if home_metrics else 0.0
-
-latest_change_text = "最新完整月同比 / 环比样本不足"
-if home_metrics:
-    change_parts = []
-    if pd.notna(home_metrics["latest_month_yoy"]):
-        change_parts.append(f"最新完整月销售同比 {home_metrics['latest_month_yoy']:+.1%}")
-    if pd.notna(home_metrics["latest_month_mom"]):
-        change_parts.append(f"环比 {home_metrics['latest_month_mom']:+.1%}")
-    if change_parts:
-        latest_change_text = "｜".join(change_parts)
-
-bridge_evidence = (
-    (
-        f"较上期期末 {money(bridge['begin_vs_previous_end_delta'])}；"
-        "期初保有与上期期末保有按组织 / 产品路径逐项匹配。"
-    )
-    if bridge["available"] and bridge.get("begin_vs_previous_end_delta") is not None
+tab_labels = (
+    ["数据质量", "口径字典", "经营总览", "历史经营分析", "产品 × 渠道",
+     "经营画像", "增长机会", "战略情景"]
+    if role_view == "数据管理员"
     else (
-        "保有桥接字段齐备，但缺少可一一匹配的上期期末保有，无法比较期初差额。"
-        if bridge["available"] else
-        "缺少期初保有 / 投资损益 / 其他调整字段，暂不能解释保有变化。"
+        ["我的渠道", "增长机会", "产品 × 渠道", "经营画像", "历史经营分析",
+         "战略情景", "数据质量", "口径字典"]
+        if role_view == "渠道经理"
+        else ["经营总览", "历史经营分析", "产品 × 渠道", "经营画像",
+              "增长机会", "战略情景", "数据质量", "口径字典"]
     )
 )
-summary_cols = st.columns(3)
-render_judgment_card(
-    summary_cols[0],
-    "判断 1｜增长与资金质量",
-    f"{flow_rate:.1%} 净流入率",
-    (
-        f"累计净流入 {money(kpi['net_flow'])}，赎回 {money(kpi['redemption'])}；"
-        f"期末保有 {money(kpi['aum'])} 是独立存量指标，不等同累计净流入。"
-    ),
-    f"{latest_change_text}。{bridge_evidence}",
-    "quality",
-)
+tab_lookup = dict(zip(tab_labels, st.tabs(tab_labels)))
+tab_overview = tab_lookup["我的渠道" if role_view == "渠道经理" else "经营总览"]
+tab_history = tab_lookup["历史经营分析"]
+tab_product = tab_lookup["产品 × 渠道"]
+tab_profile = tab_lookup["经营画像"]
+tab_opportunity = tab_lookup["增长机会"]
+tab_strategy = tab_lookup["战略情景"]
+tab_quality = tab_lookup["数据质量"]
+tab_dictionary = tab_lookup["口径字典"]
 
-if not low_share_quality.empty:
-    lead_quality = low_share_quality.iloc[0]
-    quality_primary = f"{lead_quality['net_flow_rate']:.1%} 净流入率"
-    quality_summary = (
-        f"{lead_quality['product_type']}销售占比 {lead_quality['sales_share']:.1%}，"
-        f"净流入率 {lead_quality['net_flow_rate']:.1%}，"
-        f"高于整体 {lead_quality['net_flow_rate_uplift']:.1%}。"
-        "这是低占比、高质量的优先核查线索。"
+with tab_overview:
+    st.subheader("我的渠道经营看板" if role_view == "渠道经理" else "经营总览")
+    st.caption(
+        "本页集中呈现本期判断、核心 KPI 与待决策事项；其他分析页只保留可展开的简要摘要。"
     )
-    quality_evidence = (
-        f"销售贡献最高为 {top_sales_type['product_type']}（{top_sales_type.sales_share:.1%}）；"
-        "筛查条件：销售占比 ≤15%、高于整体至少5个百分点、观察不少于3个月。"
-    ) if top_sales_type is not None else "需继续核验准入、在售网点、客群适配与资源成本。"
-else:
-    quality_primary = (
-        f"{top_flow_type.net_flow_rate:.1%} 净流入率"
-        if top_flow_type is not None else "样本不足"
+    kpi = kpi_summary(df)
+    render_kpi_cards(df, kpi)
+    st.markdown("## 本期经营结论｜3 条判断 + 2 项待决策")
+    st.caption(
+        "先看本期最重要的经营判断和待决策事项。结论基于当前筛选范围和已提供字段；"
+        "缺少银行内部数据、准入数据或费用归因时，不作越界推断。"
     )
-    quality_summary = (
-        f"当前销售贡献最高为 {top_sales_type['product_type']}（{top_sales_type.sales_share:.1%}）。"
-        if top_sales_type is not None else "当前产品样本不足，无法形成可靠的结构机会判断。"
-    )
-    quality_evidence = (
-        f"净流入率最高为 {top_flow_type['product_type']}，但尚未同时满足低占比、高于整体5个百分点和至少3个月观察条件。"
-        if top_flow_type is not None else
-        "需要补充完整产品类型、销售与净流入数据。"
-    )
-render_judgment_card(
-    summary_cols[1],
-    "判断 2｜产品结构与质量线索",
-    quality_primary,
-    quality_summary,
-    quality_evidence + " 该线索不等于客户需求或适当性结论。",
-    "quality",
-)
-
-bank_count = int(df["bank"].nunique())
-branch_count = int(len(branch_summary))
-if home_metrics and home_metrics["bank_concentration_informative"]:
-    channel_primary = f"{home_metrics['bank_hhi']:.2f} HHI"
-    channel_summary = (
-        f"当前覆盖 {bank_count} 家总行、{branch_count} 家有销售分支机构；"
-        f"最大一家总行贡献 {home_metrics['top_bank_share']:.1%}。"
-    )
-else:
-    channel_primary = "单一总行样本"
-    channel_summary = f"当前覆盖 {bank_count} 家总行、{branch_count} 家有销售分支机构，无法评价总行间集中度。"
-if home_metrics and home_metrics["branch_concentration_informative"]:
-    channel_evidence = (
-        f"分支行 HHI {home_metrics['branch_hhi']:.2f}；"
-        f"最大分支行销售占比 {branch_summary.iloc[0]['sales_share']:.1%}。"
-    )
-    if home_metrics["top3_branch_share_informative"]:
-        channel_evidence += f"前三家分支行合计 {home_metrics['top3_branch_share']:.1%}。"
+    home_metrics = management_metrics(df)
+    product_summary = grouped_performance(df, "product_type")
+    if not product_summary.empty:
+        product_summary["sales_share"] = product_summary.sales_amount / max(
+            float(product_summary.sales_amount.sum()), 1.0
+        )
+        top_sales_type = product_summary.sort_values("sales_amount", ascending=False).iloc[0]
+        flow_candidates = product_summary[product_summary.sales_amount > 0].dropna(
+            subset=["net_flow_rate"]
+        )
+        top_flow_type = (
+            flow_candidates.sort_values("net_flow_rate", ascending=False).iloc[0]
+            if not flow_candidates.empty else None
+        )
     else:
-        channel_evidence += "有效分支样本少于6家，前三家份额不作判断。"
-else:
-    channel_evidence = "当前有效分支机构不超过1家，无法评价分支间集中程度。"
-render_judgment_card(
-    summary_cols[2],
-    "判断 3｜渠道结构与覆盖",
-    channel_primary,
-    channel_summary,
-    channel_evidence + " 有销售分支数不等于银行全部可售网点数。",
-    "warning",
-)
-
-st.markdown("### 本期需要讨论 / 决策的两项重点")
+        top_sales_type = None
+        top_flow_type = None
+    low_share_quality = product_quality_opportunities(df)
+    
+    bridge = aum_bridge_reconciliation(df)
+    branch_summary = organization_performance(df).sort_values(
+        "sales_amount", ascending=False
+    )
+    flow_rate = home_metrics["net_flow_rate"] if home_metrics else 0.0
+    redemption_rate = home_metrics["redemption_rate"] if home_metrics else 0.0
+    
+    latest_change_text = "最新完整月同比 / 环比样本不足"
+    if home_metrics:
+        change_parts = []
+        if pd.notna(home_metrics["latest_month_yoy"]):
+            change_parts.append(f"最新完整月销售同比 {home_metrics['latest_month_yoy']:+.1%}")
+        if pd.notna(home_metrics["latest_month_mom"]):
+            change_parts.append(f"环比 {home_metrics['latest_month_mom']:+.1%}")
+        if change_parts:
+            latest_change_text = "｜".join(change_parts)
+    
+    bridge_evidence = (
+        (
+            f"较上期期末 {money(bridge['begin_vs_previous_end_delta'])}；"
+            "期初保有与上期期末保有按组织 / 产品路径逐项匹配。"
+        )
+        if bridge["available"] and bridge.get("begin_vs_previous_end_delta") is not None
+        else (
+            "保有桥接字段齐备，但缺少可一一匹配的上期期末保有，无法比较期初差额。"
+            if bridge["available"] else
+            "缺少期初保有 / 投资损益 / 其他调整字段，暂不能解释保有变化。"
+        )
+    )
+    summary_cols = st.columns(3)
+    render_judgment_card(
+        summary_cols[0],
+        "判断 1｜增长与资金质量",
+        f"{flow_rate:.1%} 净流入率",
+        (
+            f"累计净流入 {money(kpi['net_flow'])}，赎回 {money(kpi['redemption'])}；"
+            f"期末保有 {money(kpi['aum'])} 是独立存量指标，不等同累计净流入。"
+        ),
+        f"{latest_change_text}。{bridge_evidence}",
+        "quality",
+    )
+    
+    if not low_share_quality.empty:
+        lead_quality = low_share_quality.iloc[0]
+        quality_primary = f"{lead_quality['net_flow_rate']:.1%} 净流入率"
+        quality_summary = (
+            f"{lead_quality['product_type']}销售占比 {lead_quality['sales_share']:.1%}，"
+            f"净流入率 {lead_quality['net_flow_rate']:.1%}，"
+            f"高于整体 {lead_quality['net_flow_rate_uplift']:.1%}。"
+            "这是低占比、高质量的优先核查线索。"
+        )
+        quality_evidence = (
+            f"销售贡献最高为 {top_sales_type['product_type']}（{top_sales_type.sales_share:.1%}）；"
+            "筛查条件：销售占比 ≤15%、高于整体至少5个百分点、观察不少于3个月。"
+        ) if top_sales_type is not None else "需继续核验准入、在售网点、客群适配与资源成本。"
+    else:
+        quality_primary = (
+            f"{top_flow_type.net_flow_rate:.1%} 净流入率"
+            if top_flow_type is not None else "样本不足"
+        )
+        quality_summary = (
+            f"当前销售贡献最高为 {top_sales_type['product_type']}（{top_sales_type.sales_share:.1%}）。"
+            if top_sales_type is not None else "当前产品样本不足，无法形成可靠的结构机会判断。"
+        )
+        quality_evidence = (
+            f"净流入率最高为 {top_flow_type['product_type']}，但尚未同时满足低占比、高于整体5个百分点和至少3个月观察条件。"
+            if top_flow_type is not None else
+            "需要补充完整产品类型、销售与净流入数据。"
+        )
+    render_judgment_card(
+        summary_cols[1],
+        "判断 2｜产品结构与质量线索",
+        quality_primary,
+        quality_summary,
+        quality_evidence + " 该线索不等于客户需求或适当性结论。",
+        "quality",
+    )
+    
+    bank_count = int(df["bank"].nunique())
+    branch_count = int(len(branch_summary))
+    if home_metrics and home_metrics["bank_concentration_informative"]:
+        channel_primary = f"{home_metrics['bank_hhi']:.2f} HHI"
+        channel_summary = (
+            f"当前覆盖 {bank_count} 家总行、{branch_count} 家有销售分支机构；"
+            f"最大一家总行贡献 {home_metrics['top_bank_share']:.1%}。"
+        )
+    else:
+        channel_primary = "单一总行样本"
+        channel_summary = f"当前覆盖 {bank_count} 家总行、{branch_count} 家有销售分支机构，无法评价总行间集中度。"
+    if home_metrics and home_metrics["branch_concentration_informative"]:
+        channel_evidence = (
+            f"分支行 HHI {home_metrics['branch_hhi']:.2f}；"
+            f"最大分支行销售占比 {branch_summary.iloc[0]['sales_share']:.1%}。"
+        )
+        if home_metrics["top3_branch_share_informative"]:
+            channel_evidence += f"前三家分支行合计 {home_metrics['top3_branch_share']:.1%}。"
+        else:
+            channel_evidence += "有效分支样本少于6家，前三家份额不作判断。"
+    else:
+        channel_evidence = "当前有效分支机构不超过1家，无法评价分支间集中程度。"
+    render_judgment_card(
+        summary_cols[2],
+        "判断 3｜渠道结构与覆盖",
+        channel_primary,
+        channel_summary,
+        channel_evidence + " 有销售分支数不等于银行全部可售网点数。",
+        "warning",
+    )
+    
+    st.markdown("### 本期需要讨论 / 决策的两项重点")
 st.caption(
-    "以下是供部门会议明确拍板的议题，不是系统自动批准的资源安排。"
-    "请在会议中选择方案、填写牵头人和完成日期；当前记录仍只在本次会话内保存。"
+    "以下事项用于会议确认，不是系统自动批准的资源安排。默认只读；点击编辑后填写会议结论、责任人、计划完成日期和状态。"
+    "当前记录保存在浏览会话中，尚未写入共享数据库。"
 )
 decision_specs = [
-    {
-        "key": "roi_pilot",
-        "title": "决策 1｜是否在 2027 年第一季度启动渠道费用 ROI 试点",
-        "basis": (
-            "当前数据没有有效的渠道费用与归因管理费收入明细，增长机会排序不含成本效率，"
-            "因此暂不能回答“有限资源先投哪家总行”。"
-        ),
-        "recommendation": (
-            "建议同意小范围试点：先按总行 × 月度归集基金公司渠道归因管理费收入、代销佣金、"
-            "渠道 / 活动 / 销售费用和人力成本，费用记录使用唯一 ID，并由财务确认分摊口径。"
-        ),
-        "options": [
-            "同意：2027 Q1 启动小范围试点",
-            "修改：先完成财务口径与样表验收，再启动",
-            "暂缓：本季度不接入费用数据",
-        ],
-        "owner_placeholder": "建议牵头：渠道运营；协同：财务 / 人力",
-    },
-    {
-        "key": "action_platform",
-        "title": "决策 2｜是否确定跨成员共享的行动台账平台",
-        "basis": (
-            "当前行动清单仅支持会话内编辑与 CSV 导出，尚无多人写入、权限控制、状态流转和修改留痕。"
-        ),
-        "recommendation": (
-            "建议优先评估飞书多维表格作为共享台账；如公司 IT 或数据安全要求不允许，"
-            "则接入现有任务系统。平台确认前继续保留 CSV 过渡，不宣称已经实现协同。"
-        ),
-        "options": [
-            "同意：以飞书多维表格作为目标平台",
-            "修改：优先接入公司现有任务系统",
-            "暂缓：保留 CSV 过渡方式",
-        ],
-        "owner_placeholder": "建议牵头：部门运营；协同：IT / 信息安全",
-    },
-]
+        {
+            "key": "roi_pilot",
+            "title": "决策 1｜是否在 2027 年第一季度启动渠道费用 ROI 试点",
+            "basis": (
+                "当前数据没有有效的渠道费用与归因管理费收入明细，增长机会排序不含成本效率，"
+                "因此暂不能回答“有限资源先投哪家总行”。"
+            ),
+            "recommendation": (
+                "建议同意小范围试点：先按总行 × 月度归集基金公司渠道归因管理费收入、代销佣金、"
+                "渠道 / 活动 / 销售费用和人力成本，费用记录使用唯一 ID，并由财务确认分摊口径。"
+            ),
+            "options": [
+                "同意：2027 Q1 启动小范围试点",
+                "修改：先完成财务口径与样表验收，再启动",
+                "暂缓：本季度不接入费用数据",
+            ],
+            "owner_placeholder": "建议牵头：渠道运营；协同：财务 / 人力",
+        },
+        {
+            "key": "action_platform",
+            "title": "决策 2｜是否确定跨成员共享的行动台账平台",
+            "basis": (
+                "当前行动清单仅支持会话内编辑与 CSV 导出，尚无多人写入、权限控制、状态流转和修改留痕。"
+            ),
+            "recommendation": (
+                "建议优先评估飞书多维表格作为共享台账；如公司 IT 或数据安全要求不允许，"
+                "则接入现有任务系统。平台确认前继续保留 CSV 过渡，不宣称已经实现协同。"
+            ),
+            "options": [
+                "同意：以飞书多维表格作为目标平台",
+                "修改：优先接入公司现有任务系统",
+                "暂缓：保留 CSV 过渡方式",
+            ],
+            "owner_placeholder": "建议牵头：部门运营；协同：IT / 信息安全",
+        },
+    ]
+    for decision in decision_specs:
+    st.session_state.setdefault(
+        f"decision_choice_{decision['key']}", decision["options"][1]
+    )
+    st.session_state.setdefault(
+        f"decision_owner_{decision['key']}", "渠道运营岗（待会议确认）"
+    )
+    st.session_state.setdefault(f"decision_due_{decision['key']}", "")
+    st.session_state.setdefault(f"decision_status_{decision['key']}", "待部门确认")
+
+if not st.session_state.get("home_decisions_editing", False):
+    if st.button("编辑会议决策", key="edit_home_decisions"):
+        st.session_state["home_decisions_editing"] = True
+        st.rerun()
+    for decision in decision_specs:
+        with st.container(border=True):
+            st.markdown(f"**{decision['title']}**")
+            st.write(f"当前依据：{decision['basis']}")
+            st.caption(f"建议方案：{decision['recommendation']}")
+            saved_choice = st.session_state[f"decision_choice_{decision['key']}"]
+            saved_owner = st.session_state[f"decision_owner_{decision['key']}"]
+            saved_due = st.session_state[f"decision_due_{decision['key']}"] or "待排期"
+            saved_status = st.session_state[f"decision_status_{decision['key']}"]
+            st.markdown(
+                f"**会议结论：** {saved_choice}  ｜  **责任人：** {saved_owner}  ｜  "
+                f"**计划完成：** {saved_due}  ｜  **状态：** {saved_status}"
+            )
+else:
+    with st.form("home_decisions_edit_form"):
+        for decision in decision_specs:
+            st.markdown(f"**{decision['title']}**")
+            st.caption(f"当前依据：{decision['basis']}；建议：{decision['recommendation']}")
+            st.selectbox(
+                "会议结论", decision["options"],
+                index=decision["options"].index(
+                    st.session_state[f"decision_choice_{decision['key']}"]
+                ),
+                key=f"decision_choice_{decision['key']}",
+            )
+            owner_col, due_col, status_col = st.columns([1.2, 1, 1])
+            owner_col.text_input(
+                "牵头责任人 / 部门",
+                key=f"decision_owner_{decision['key']}",
+            )
+            due_col.text_input(
+                "计划完成日期", placeholder="YYYY-MM-DD",
+                key=f"decision_due_{decision['key']}",
+            )
+            status_options = ["待部门确认", "已同意", "修改后同意", "暂缓"]
+            current_status = st.session_state[f"decision_status_{decision['key']}"]
+            status_col.selectbox(
+                "决策状态", status_options,
+                index=status_options.index(current_status),
+                key=f"decision_status_{decision['key']}",
+            )
+        save_decisions = st.form_submit_button("保存会议记录")
+    if save_decisions:
+        st.session_state["home_decisions_editing"] = False
+        st.rerun()
+
 home_decisions = []
 for decision in decision_specs:
-    with st.container(border=True):
-        st.markdown(f"**{decision['title']}**")
-        st.write(f"当前依据：{decision['basis']}")
-        st.info(f"建议方案：{decision['recommendation']}")
-        selected_option = st.selectbox(
-            "本次会议拟定结论",
-            decision["options"],
-            key=f"home_decision_choice_{decision['key']}",
-        )
-        owner_col, due_col, status_col = st.columns([1.2, 1, 1])
-        owner = owner_col.text_input(
-            "牵头责任人 / 部门",
-            placeholder=decision["owner_placeholder"],
-            key=f"home_decision_owner_{decision['key']}",
-        )
-        due_date = due_col.text_input(
-            "计划完成日期",
-            placeholder="YYYY-MM-DD",
-            key=f"home_decision_due_{decision['key']}",
-        )
-        status = status_col.selectbox(
-            "决策状态",
-            ["待部门确认", "已同意", "修改后同意", "暂缓"],
-            key=f"home_decision_status_{decision['key']}",
-        )
-        home_decisions.append({
-            "待决策事项": decision["title"],
-            "当前依据": decision["basis"],
-            "建议方案": decision["recommendation"],
-            "会议拟定结论": selected_option,
-            "牵头责任人 / 部门": owner,
-            "计划完成日期": due_date,
-            "决策状态": status,
-        })
+    home_decisions.append({
+        "待决策事项": decision["title"],
+        "当前依据": decision["basis"],
+        "建议方案": decision["recommendation"],
+        "会议拟定结论": st.session_state[f"decision_choice_{decision['key']}"],
+        "牵头责任人 / 部门": st.session_state[f"decision_owner_{decision['key']}"],
+        "计划完成日期": st.session_state[f"decision_due_{decision['key']}"] or "待排期",
+        "决策状态": st.session_state[f"decision_status_{decision['key']}"],
+    })
 
 edited_home_decisions = pd.DataFrame(home_decisions)
-st.download_button(
-    "导出本期经营结论与会议决策记录",
-    edited_home_decisions.to_csv(index=False).encode("utf-8-sig"),
-    file_name="monthly_business_decisions.csv",
-    mime="text/csv",
-)
-data_cutoff_label = (
-    date_status["data_cutoff"].strftime("%Y-%m-%d")
-    if date_status.get("data_cutoff") is not None
-    else f"{df['month'].max():%Y-%m}"
-)
-onepager_conclusions = [
-    (
-        f"资金质量：累计净流入率 {flow_rate:.1%}，累计净流入 {money(kpi['net_flow'])}；"
-        f"{latest_change_text}。{bridge_evidence}"
-    ),
-    f"产品结构：{quality_summary}",
-    f"渠道结构：{channel_summary} {channel_evidence}",
-]
-onepager_pdf = build_monthly_onepager_pdf(
-    df, kpi, edited_home_decisions, onepager_conclusions,
-    data_cutoff_label, owner_label, next_update_label,
-)
-st.download_button(
-    "导出本月一页纸 PDF（A4 纵向）",
-    data=onepager_pdf,
-    file_name="bank_channel_monthly_onepager.pdf",
-    mime="application/pdf",
-    key="download_monthly_onepager_pdf",
-)
-st.caption(
-    "当前可在本次会话内选择方案、填写责任人与日期并导出；"
-    "飞书 / 任务系统尚未接入，跨成员共享和长期留存仍需平台配置与权限审批。"
-)
+    st.download_button(
+        "导出本期经营结论与会议决策记录",
+        edited_home_decisions.to_csv(index=False).encode("utf-8-sig"),
+        file_name="monthly_business_decisions.csv",
+        mime="text/csv",
+    )
+    data_cutoff_label = (
+        date_status["data_cutoff"].strftime("%Y-%m-%d")
+        if date_status.get("data_cutoff") is not None
+        else f"{df['month'].max():%Y-%m}"
+    )
+    onepager_conclusions = [
+        (
+            f"资金质量：累计净流入率 {flow_rate:.1%}，累计净流入 {money(kpi['net_flow'])}；"
+            f"{latest_change_text}。{bridge_evidence}"
+        ),
+        f"产品结构：{quality_summary}",
+        f"渠道结构：{channel_summary} {channel_evidence}",
+    ]
+    onepager_pdf = build_monthly_onepager_pdf(
+        df, kpi, edited_home_decisions, onepager_conclusions,
+        data_cutoff_label, owner_label, next_update_label,
+    )
+    st.download_button(
+        "导出本月一页纸 PDF（A4 纵向）",
+        data=onepager_pdf,
+        file_name="bank_channel_monthly_onepager.pdf",
+        mime="application/pdf",
+        key="download_monthly_onepager_pdf",
+    )
+    st.caption(
+        "当前可在本次会话内选择方案、填写责任人与日期并导出；"
+        "飞书 / 任务系统尚未接入，跨成员共享和长期留存仍需平台配置与权限审批。"
+    )
+    
+    
+def render_collapsed_summary() -> None:
+    with st.expander("本期 3 条判断、2 项待决策｜展开摘要", expanded=False):
+        st.markdown(f"**增长与资金质量：** {flow_rate:.1%} 净流入率；{latest_change_text}。")
+        st.markdown(f"**产品结构：** {quality_summary}")
+        st.markdown(f"**渠道结构：** {channel_summary}")
+        st.caption("完整判断卡和待决策记录请回到“经营总览”。")
 
-tab_history, tab_product, tab_profile, tab_opportunity, tab_strategy, tab_quality = st.tabs(
-    ["历史经营分析", "产品 × 渠道", "经营画像", "增长机会", "战略情景", "数据质量"]
-)
+
+
 
 with tab_history:
+    render_collapsed_summary()
     st.subheader("历史经营总览")
     st.markdown(
         '<div class="section-note">同一窗口查看整体经营趋势、总行贡献、产品结构，并向下钻取总行、省份和分支行。</div>',
@@ -1516,6 +1586,7 @@ with tab_history:
                 render_plotly_chart(branch_line, use_container_width=True)
 
 with tab_product:
+    render_collapsed_summary()
     st.subheader("产品 × 渠道经营表现")
     st.markdown(
         '<div class="section-note">回答三个经营问题：各合作总行当前卖了哪些产品类型、哪些组合贡献规模且资金质量较好、哪些组合值得进一步试点验证。当前数据只能识别已发生业务的经营表现线索，不能直接判断客户需求、产品适当性或真实市场潜力。</div>',
@@ -1657,6 +1728,7 @@ with tab_product:
         )
 
 with tab_profile:
+    render_collapsed_summary()
     st.subheader("动态经营画像")
     st.markdown(
         '<div class="section-note">从机构、产品和客群三个视角形成经营画像；标签展示规则、相对位置和触发依据，不将客群销售份额误认为客户渗透率。</div>',
@@ -1881,6 +1953,7 @@ with tab_profile:
         st.warning("当前选择维度没有可用数据。")
 
 with tab_opportunity:
+    render_collapsed_summary()
     st.subheader("对象化增长机会与发力方向")
     st.markdown(
         '<div class="section-note">总分只用于筛选优先核查对象；真正的策略要看每个对象的短板、优势和数据证据，不同对象可以有不同发力方向。</div>',
@@ -2212,6 +2285,7 @@ with tab_opportunity:
             )
 
 with tab_strategy:
+    render_collapsed_summary()
     st.subheader("三年战略情景与行动路线")
     st.markdown(
         '<div class="section-note">先给出当前经营判断，再展开历史基数、外部信号和三种情景的推导过程。</div>',
@@ -2674,6 +2748,7 @@ with tab_strategy:
     )
 
 with tab_quality:
+    render_collapsed_summary()
     st.subheader("数据质量与口径检查")
     render_section_nav("quality", [
         ("gaps", "关键缺口"), ("duplicates", "重复检查"),
@@ -2805,6 +2880,26 @@ with tab_quality:
     st.caption(
         "安全提示：请只上传虚构数据或经公司批准、充分脱敏的数据。不要将客户个人信息、银行未公开资料或内部销售数据上传至未经批准的云环境。"
     )
+
+
+with tab_dictionary:
+    st.subheader("指标口径字典")
+    st.caption("每项指标明确业务定义、计算公式、分子分母、缺失处理和不采用替代算法的原因。金额展示统一为万元、1位小数；计算仍使用原始金额精度。")
+    metric_dictionary = pd.DataFrame([
+        {"指标": "销售额", "定义与公式": "统计期间已确认的认购 / 申购金额求和", "分子 / 分母": "分子：销售金额合计；无分母", "缺失处理": "必需字段为空或无法转数值时阻止载入", "不采用的替代算法": "不以期末保有变化替代销售流量；保有含市场变动和转托管等因素"},
+        {"指标": "赎回额", "定义与公式": "统计期间已确认赎回金额求和", "分子 / 分母": "分子：赎回金额合计；无分母", "缺失处理": "缺失视为数据缺口，不自动填0；无发生额应明确填0", "不采用的替代算法": "赎回是独立流量，不能与净流入或销售额混为一项"},
+        {"指标": "净流入", "定义与公式": "净流入 = 销售额 - 赎回额（MVP默认）", "分子 / 分母": "分子：销售额减赎回额；无分母", "缺失处理": "源文件未提供净流入时可按销售额减赎回额补算", "不采用的替代算法": "不把期末保有差额当净流入；保有变化还包括投资损益与其他调整"},
+        {"指标": "净流入率", "定义与公式": "净流入率 = 净流入额 / 销售额", "分子 / 分母": "分子：净流入额；分母：同期销售额", "缺失处理": "销售额为0或缺失时显示不可计算 / 样本不足", "不采用的替代算法": "不以净流入额除以期末保有；后者是存量分母、期间不匹配"},
+        {"指标": "赎回率", "定义与公式": "赎回率 = 赎回额 / 销售额", "分子 / 分母": "分子：赎回额；分母：同期销售额", "缺失处理": "销售额为0时不计算", "不采用的替代算法": "不是客户赎回人数占比；没有客户数时不推断客户层面的赎回率"},
+        {"指标": "期末保有", "定义与公式": "每条组织路径 × 产品组合取最新一期末快照后汇总", "分子 / 分母": "存量指标；无分母", "缺失处理": "期末快照缺失时显示样本不足，不将存量逐月累加", "不采用的替代算法": "不能用累计净流入替代期末保有；市场涨跌、分红和调整都会影响存量"},
+        {"指标": "销售同比 / 环比", "定义与公式": "最新完整月对比去年同月 / 上一自然月", "分子 / 分母": "分子：本期销售额 - 对比期销售额；分母：对比期销售额", "缺失处理": "缺对比期或基数为0时显示样本不足", "不采用的替代算法": "不使用最近12个月合计冒充单月同比；不把缺失月份填为0"},
+        {"指标": "总行 HHI", "定义与公式": "各总行销售占比平方和", "分子 / 分母": "每家总行销售额 / 同范围总销售额，再平方求和", "缺失处理": "单一总行样本不评价总行间集中度", "不采用的替代算法": "不以最大总行份额单独代表整体集中程度"},
+        {"指标": "机会相对核查分", "定义与公式": "规模差距25% + 增长动能30% + 净流入质量30% + 覆盖差距15%", "分子 / 分母": "组内相对分位的加权和", "缺失处理": "增长样本不足时使用中性分并标记状态", "不采用的替代算法": "不是市场容量、收入或投资回报预测；不能跨筛选范围比较"},
+        {"指标": "渠道 ROI", "定义与公式": "渠道净贡献 / 渠道总成本", "分子 / 分母": "净贡献 = 基金公司归因管理费收入 - 渠道总成本；分母为渠道总成本", "缺失处理": "缺费用、收入或归属依据不计算；成本为0时 ROI 不计算", "不采用的替代算法": "基金公司归因管理费收入不等于合作银行中收；不把销售额当渠道收入"},
+        {"指标": "战略情景", "定义与公式": "最近12个月经营基数 × 显式年度假设逐年算术推演", "分子 / 分母": "正净流入基数按净流入额增速；非正基数按净流入率百分点变化", "缺失处理": "历史窗口不足时提示样本不完整", "不采用的替代算法": "不是统计预测或置信区间，不将历史波动线解释为概率区间"},
+    ])
+    compact_dataframe(metric_dictionary, use_container_width=True, hide_index=True)
+
 
 st.divider()
 st.caption(
