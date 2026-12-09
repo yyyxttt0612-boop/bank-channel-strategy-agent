@@ -468,12 +468,16 @@ with summary_cols[2]:
         branch_count = int(len(branch_summary))
         st.write(f"当前覆盖 **{bank_count} 家总行、{branch_count} 家分支机构**。")
         if home_metrics and home_metrics["bank_concentration_informative"]:
-            st.write(f"前三家总行销售占比 **{home_metrics['top3_bank_share']:.1%}**。")
-        else:
             st.write(
-                f"总行样本只有 **{bank_count} 家**，前三家占比没有区分度，"
-                "不作为集中度预警依据。"
+                f"最大一家总行贡献 **{home_metrics['top_bank_share']:.1%}**，"
+                f"总行 HHI **{home_metrics['bank_hhi']:.2f}**。"
             )
+            if bank_count > 3:
+                st.write(f"前三家总行销售占比 **{home_metrics['top3_bank_share']:.1%}**。")
+            else:
+                st.caption("总行不超过3家，前三家占比不作判断；改用HHI与最大一家份额观察集中程度。")
+        else:
+            st.write("当前仅有一家总行，无法评价总行间集中度。")
         if home_metrics and home_metrics["branch_concentration_informative"]:
             st.write(f"前三家分支行销售占比 **{home_metrics['top3_branch_share']:.1%}**。")
         else:
@@ -569,8 +573,8 @@ with tab_history:
             f"{history_management['latest_month_mom']:+.1%}" if pd.notna(history_management["latest_month_mom"]) else "样本不足",
         )
         summary_cols[2].metric(
-            "前三家总行销售占比",
-            f"{history_management['top3_bank_share']:.1%}" if history_management["bank_concentration_informative"] else "样本不足",
+            f"总行 HHI｜{history_management['bank_count']} 家",
+            f"{history_management['bank_hhi']:.2f}" if history_management["bank_concentration_informative"] else "单一总行",
         )
         summary_cols[3].metric("前三家分支行销售占比", f"{history_management['top3_branch_share']:.1%}")
         summary_cols[4].metric("累计净流入率", f"{history_management['net_flow_rate']:.1%}")
@@ -1235,8 +1239,8 @@ with tab_strategy:
     if strategy_management:
         strategy_cols = st.columns(5)
         strategy_cols[0].metric(
-            "前三家总行占比",
-            f"{strategy_management['top3_bank_share']:.1%}" if strategy_management["bank_concentration_informative"] else "样本不足",
+            f"总行 HHI｜{strategy_management['bank_count']} 家",
+            f"{strategy_management['bank_hhi']:.2f}" if strategy_management["bank_concentration_informative"] else "单一总行",
         )
         strategy_cols[1].metric("前三家分支行占比", f"{strategy_management['top3_branch_share']:.1%}")
         strategy_cols[2].metric("产品类型 HHI", f"{strategy_management['product_hhi']:.2f}")
@@ -1419,7 +1423,11 @@ with tab_strategy:
         },
         {
             "情景驱动": "总行依赖",
-            "当前证据": f"前三家总行销售占比 {strategy_management['top3_bank_share']:.1%}",
+            "当前证据": (
+                f"总行样本 {strategy_management['bank_count']} 家；"
+                f"HHI={strategy_management['bank_hhi']:.2f}，最大总行占比 {strategy_management['top_bank_share']:.1%}"
+                + (f"，前三家占比 {strategy_management['top3_bank_share']:.1%}" if strategy_management["bank_count"] > 3 else "；总行不超过3家，不单看前三家占比")
+            ),
             "谨慎假设": "核心合作行节奏放缓或准入 / 费用政策变化",
             "基准假设": "现有核心合作关系维持",
             "乐观假设": "核心行深耕并带动第二梯队贡献",
