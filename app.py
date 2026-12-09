@@ -1535,6 +1535,11 @@ with tab_opportunity:
         '<div class="section-note">总分只用于筛选优先核查对象；真正的策略要看每个对象的短板、优势和数据证据，不同对象可以有不同发力方向。</div>',
         unsafe_allow_html=True,
     )
+    render_section_nav("opportunity", [
+        ("priority", "本页要点"), ("score", "排序依据"),
+        ("actions", "对象动作"), ("roi", "费用 ROI"),
+    ])
+    render_section_anchor("opportunity", "priority")
     st.warning(
         "内部机会分不等于市场容量或可实现收入。低销售额、少网点只是差距线索；"
         "客群深耕、网点扩展和产品优化还需准入、客群规模、可售范围和资源成本验证。"
@@ -1554,6 +1559,7 @@ with tab_opportunity:
         "staff_cost", "staff_hours", "allocation_method", "allocation_basis",
         "cost_record_id", "source_updated_at",
     ]
+    render_section_anchor("opportunity", "roi")
     with st.expander("接入渠道费用与收入归因表｜首期按总行比较 ROI", expanded=False):
         st.caption(
             "仅计算基金公司渠道归因管理费收入与渠道成本，不代表合作银行中收。"
@@ -1646,6 +1652,7 @@ with tab_opportunity:
     opps = opportunity_table(df, opp_dimension)
     levers = opportunity_levers(df, opp_dimension)
     if not opps.empty:
+        render_section_anchor("opportunity", "priority")
         st.markdown("#### 先看优先核查对象与建议动作")
         priority_focus = opps.head(5).copy()
         focus_rows = []
@@ -1702,6 +1709,7 @@ with tab_opportunity:
         score_cols[2].metric("备选", f"{int((opps.priority == '备选').sum()):,}")
         score_cols[3].metric("最高组内相对分", f"{opps.opportunity_score.max():.0f}")
 
+        render_section_anchor("opportunity", "score")
         st.markdown("#### 排序依据｜内部相对评分拆解")
         weight_cols = st.columns(4)
         weight_cols[0].metric("规模差距", "25%")
@@ -1729,6 +1737,7 @@ with tab_opportunity:
         )
         st.plotly_chart(opp_fig, use_container_width=True)
 
+        render_section_anchor("opportunity", "actions")
         st.markdown("#### 选定对象｜查看完整动作依据与团队跟进")
         choices = opps[opp_dimension].astype(str).tolist()
         selected_opp_name = st.selectbox(
@@ -1856,6 +1865,12 @@ with tab_strategy:
         '<div class="section-note">先给出当前经营判断，再展开历史基数、外部信号和三种情景的推导过程。</div>',
         unsafe_allow_html=True,
     )
+    render_section_nav("strategy", [
+        ("history", "历史基数"), ("signals", "外部信号"),
+        ("assumptions", "情景参数"), ("projection", "推演结果"),
+        ("roadmap", "路线图"),
+    ])
+    render_section_anchor("strategy", "history")
     strategy_management = management_metrics(df)
     if strategy_management:
         strategy_cols = st.columns(5)
@@ -1899,6 +1914,7 @@ with tab_strategy:
             st.warning("当前数据不足24个月，不能形成完整的最近12个月与此前12个月同比基准；请降低情景置信度，避免把年化假设当作趋势。")
     st.caption("最近12个月是推演基数。销售同比和月度波动用于校准情景范围，不构成统计预测，也不能替代对季节性、产品业绩和银行活动的分析。")
 
+    render_section_anchor("strategy", "signals")
     st.markdown("#### 第二步｜录入外部环境事实与影响评估")
     st.write(
         "可导入外部市场 / 政策 / 宏观情报，也可在下表录入。需分别记录发布日期、生效 / 观察日期、适用产品、原始来源和量化影响。"
@@ -1986,6 +2002,7 @@ with tab_strategy:
         st.write("经营含义：客群深耕可转化为差异化产品组合、场景活动和投后陪伴，但需先用本行渠道客群数据验证适配程度。")
         st.markdown("[中国银行公开案例](https://www.boc.cn/aboutboc/bi1/202610/t20261028_25701507.html)")
 
+    render_section_anchor("strategy", "assumptions")
     st.markdown("#### 第三步｜形成谨慎 / 基准 / 乐观三种情景")
     sales_anchor = ref.get("sales_yoy", np.nan)
     net_anchor = ref.get("net_flow_yoy", np.nan)
@@ -2160,6 +2177,7 @@ with tab_strategy:
     projection = scenario_projection(
         df, years=years, assumptions=assumptions, external_adjustments=external_adjustments
     )
+    render_section_anchor("strategy", "projection")
     if not projection.empty:
         effective = projection[projection.year == 1].copy()
         summary_cols = st.columns(3)
@@ -2208,6 +2226,7 @@ with tab_strategy:
             })
             compact_dataframe(projection_view, use_container_width=True, hide_index=True)
 
+    render_section_anchor("strategy", "roadmap")
     st.markdown("#### 第四步｜三年战略路线图")
     strategy_plan = pd.DataFrame([
         {"情景": "谨慎", "第一年｜稳住": "锁定净流出和高赎回对象；保核心总行、重点产品和客户；暂停低证据增量投入",
@@ -2304,6 +2323,11 @@ with tab_strategy:
 
 with tab_quality:
     st.subheader("数据质量与口径检查")
+    render_section_nav("quality", [
+        ("gaps", "关键缺口"), ("duplicates", "重复检查"),
+        ("fields", "字段完整"), ("aum", "保有勾稽"),
+    ])
+    render_section_anchor("quality", "gaps")
     quality_management = management_metrics(df)
     if quality_management:
         quality_gaps = []
@@ -2327,6 +2351,7 @@ with tab_quality:
     quality_3.metric("分支机构路径数", f"{organization_performance(df).shape[0]:,}")
     quality_4.metric("产品数量", f"{df['product'].nunique():,}")
 
+    render_section_anchor("quality", "duplicates")
     duplicate_diagnostics = duplicate_key_diagnostics(df)
     key_columns = duplicate_diagnostics["key_columns"]
     exact_duplicate_count = duplicate_diagnostics["exact_duplicate_rows"]
@@ -2364,6 +2389,7 @@ with tab_quality:
             "组织分析已按完整路径分别展示，不会仅凭分支行名称合并。"
         )
 
+    render_section_anchor("quality", "fields")
     st.markdown("#### 字段完整性")
     required_fields = [
         "date", "bank", "province", "branch", "product", "product_type",
@@ -2391,6 +2417,7 @@ with tab_quality:
     completeness["完整率"] = completeness["完整率"].map(lambda v: f"{v:.1%}")
     compact_dataframe(completeness, use_container_width=True, hide_index=True)
 
+    render_section_anchor("quality", "aum")
     st.markdown("#### 期末保有勾稽")
     bridge = aum_bridge_reconciliation(df)
     if bridge["available"]:
