@@ -371,7 +371,10 @@ def management_metrics(df: pd.DataFrame) -> dict:
         "bank_concentration_informative": bool(len(banks) > 1),
         "bank_hhi_threshold": (1.5 / len(banks)) if len(banks) > 1 else np.nan,
         "top3_branch_share": float(branch_shares.head(3).sum()) if len(branch_shares) else 0.0,
-        "branch_concentration_informative": bool(len(branch_perf) > 3),
+        "branch_hhi": float((branch_shares ** 2).sum()) if len(branch_shares) else 0.0,
+        "branch_concentration_informative": bool(len(branch_perf) > 1),
+        "branch_hhi_threshold": (1.5 / len(branch_perf)) if len(branch_perf) > 1 else np.nan,
+        "top3_branch_share_informative": bool(len(branch_perf) >= 6),
         "active_branch_count": int(len(branch_perf)),
         "average_sales_per_active_branch": (
             float(branch_perf.sales_amount.sum() / len(branch_perf)) if len(branch_perf) else 0.0
@@ -428,12 +431,16 @@ def management_watchlist(df: pd.DataFrame) -> pd.DataFrame:
             "制定核心总行维护计划，同时培育第二梯队；对单一总行依赖较高时准备合作条件变化预案",
             "总行HHI、最大一家和前三家销售 / 净流入 / 保有贡献，第二梯队贡献",
             f"总行HHI高于样本量调整阈值 {m['bank_hhi_threshold']:.2f}（均匀分布基准的1.5倍）")
-    if m["branch_concentration_informative"] and m["top3_branch_share"] >= 0.30:
+    if (
+        m["branch_concentration_informative"]
+        and m["branch_hhi"] >= m["branch_hhi_threshold"]
+    ):
         add("P2", "分支行贡献集中",
-            f"前三家分支行贡献 {m['top3_branch_share']:.1%} 销售",
+            f"分支行 HHI={m['branch_hhi']:.2f}，最大分支行贡献 {branch_shares.iloc[0]:.1%}，"
+            f"前三家占比 {m['top3_branch_share']:.1%}（有效分支 {m['active_branch_count']} 家）",
             "复盘头部分支行的客群、产品和人员打法，并检查其增长能否复制；避免业绩过度依赖个别网点",
-            "前三家分支行贡献、活跃网点率、单网点净流入",
-            "少数网点对整体贡献较高")
+            "分支行 HHI、最大分支行 / 前三家贡献、活跃网点率、单网点净流入",
+            f"分支行 HHI 高于样本量调整阈值 {m['branch_hhi_threshold']:.2f}（均匀分布基准的1.5倍）")
     if m["product_hhi"] >= 0.35 or m["top_product_share"] >= 0.60:
         add("P2", "产品结构集中",
             f"产品类型 HHI={m['product_hhi']:.2f}，最大类型占比 {m['top_product_share']:.1%}",
