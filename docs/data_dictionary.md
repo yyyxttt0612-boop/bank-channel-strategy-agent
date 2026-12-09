@@ -54,7 +54,8 @@ Opportunity = 25\% \times ScaleGap + 30\% \times Momentum + 30\% \times FlowQual
 | 字段 | 含义 |
 |---|---|
 | publish_date | 外部信息发布日期 |
-| effective_date | 政策生效日期 / 市场数据观察日期 |\n| signal_category | 政策监管、宏观经济、权益市场、债券利率、银行经营、客户需求或竞争格局 |
+| effective_date | 政策生效日期 / 市场数据观察日期 |
+| signal_category | 政策监管、宏观经济、权益市场、债券利率、银行经营、客户需求或竞争格局 |
 | signal_summary | 经核验的变化摘要 |
 | product_type_scope | 全部产品或受影响产品类型 |
 | source_url | 官方 / 一手来源链接 |
