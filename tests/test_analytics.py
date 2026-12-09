@@ -6,6 +6,10 @@ from src.analytics import (
     compare_periods,
     create_labels,
     customer_segment_performance,
+    duplicate_key_diagnostics,
+    exclude_incomplete_month,
+    infer_date_grain,
+    aum_bridge_reconciliation,
     grouped_performance,
     kpi_summary,
     latest_month_comparison,
@@ -161,6 +165,69 @@ def test_opportunity_levers_are_specific_and_include_gating_conditions():
     fallback_levers = opportunity_levers(without_customer, "bank")
     assert "客群深耕（待补数据）" in set(fallback_levers["发力方向"])
 
+
+
+def test_date_grain_identifies_monthly_aggregate_and_excludes_daily_partial_month():
+    monthly = pd.DataFrame({
+        "date": pd.to_datetime(["2026-10-01", "2026-11-01", "2026-12-01"]),
+        "month": pd.to_datetime(["2026-10-01", "2026-11-01", "2026-12-01"]),
+    })
+    assert infer_date_grain(monthly) == "monthly"
+    monthly_filtered, monthly_meta = exclude_incomplete_month(monthly, "auto")
+    assert len(monthly_filtered) == 3
+    assert monthly_meta["excluded_month"] is None
+
+    dates = pd.date_range("2026-11-01", "2026-11-30", freq="D").tolist()
+    dates.append(pd.Timestamp("2026-12-01"))
+    daily = pd.DataFrame({"date": dates})
+    daily["month"] = daily["date"].dt.to_period("M").dt.to_timestamp()
+    assert infer_date_grain(daily) == "daily"
+    daily_filtered, daily_meta = exclude_incomplete_month(daily, "auto")
+    assert daily_filtered["month"].max() == pd.Timestamp("2026-11-01")
+    assert daily_meta["excluded_month"] == pd.Timestamp("2026-12-01")
+
+
+def test_duplicate_diagnostics_include_customer_dimensions_in_business_key():
+    clean = clean_demo()
+    diagnostics = duplicate_key_diagnostics(clean)
+    assert diagnostics["duplicate_key_count"] == 0
+    assert diagnostics["duplicate_rows"] == 0
+
+    with_duplicate = pd.concat([clean, clean.iloc[[0]]], ignore_index=True)
+    diagnostics = duplicate_key_diagnostics(with_duplicate)
+    assert diagnostics["duplicate_key_count"] == 1
+    assert diagnostics["duplicate_rows"] == 2
+    assert diagnostics["excess_rows"] == 1
+
+
+def test_aum_bridge_reconciliation_requires_full_fields_and_reconciles():
+    frame = pd.DataFrame({
+        "month": pd.to_datetime(["2026-11-01", "2026-11-01"]),
+        "begin_aum": [1000.0, 2000.0],
+        "net_flow": [100.0, -50.0],
+        "investment_pnl": [20.0, 30.0],
+        "other_aum_adjustments": [0.0, 10.0],
+        "end_aum": [1120.0, 1990.0],
+    })
+    result = aum_bridge_reconciliation(frame)
+    assert result["available"] is True
+    assert result["observed_end_aum"] == pytest.approx(3110.0)
+    assert result["reconciled_end_aum"] == pytest.approx(3110.0)
+    assert result["difference"] == pytest.approx(0.0)
+
+    missing = aum_bridge_reconciliation(frame.drop(columns=["investment_pnl"]))
+    assert missing["available"] is False
+    assert "investment_pnl" in missing["missing_fields"]
+
+
+def test_bank_concentration_alert_skips_small_peer_groups():
+    clean = clean_demo()
+    watch = management_watchlist(clean)
+    assert "合作银行集中度" not in set(watch["关注事项"])
+
+    one_bank = clean[clean["bank"] == clean["bank"].iloc[0]]
+    one_bank_watch = management_watchlist(one_bank)
+    assert "合作银行集中度" not in set(one_bank_watch["关注事项"])
 
 def test_management_watchlist_prioritizes_attention_gaps():
     clean = clean_demo()
