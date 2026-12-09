@@ -2,12 +2,23 @@ from __future__ import annotations
 
 import html
 import importlib
+import io
 import numpy as np
 import pandas as pd
 import plotly.express as px
 import plotly.graph_objects as go
 from plotly.subplots import make_subplots
 import streamlit as st
+from reportlab.lib import colors as report_colors
+from reportlab.lib.enums import TA_CENTER
+from reportlab.lib.pagesizes import A4
+from reportlab.lib.styles import ParagraphStyle
+from reportlab.lib.units import mm
+from reportlab.pdfbase import pdfmetrics
+from reportlab.pdfbase.cidfonts import UnicodeCIDFont
+from reportlab.platypus import (
+    Flowable, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle,
+)
 
 # Reload analytics after GitHub hot updates in a warm Streamlit process.
 import src.analytics as channel_analytics
@@ -273,6 +284,241 @@ def render_section_anchor(prefix: str, anchor: str) -> None:
         f'<div id="{html.escape(prefix)}-{html.escape(anchor)}"></div>',
         unsafe_allow_html=True,
     )
+
+
+class _OnePagerTrendChart(Flowable):
+    def __init__(self, trend: pd.DataFrame, width: float, height: float = 91):
+        super().__init__()
+        self.trend = trend.tail(12).copy()
+        self.width = width
+        self.height = height
+
+    def wrap(self, availWidth, availHeight):
+        self.width = availWidth
+        return self.width, self.height
+
+    def draw(self):
+        canvas = self.canv
+        canvas.setFont("STSong-Light", 7)
+        canvas.setFillColor(report_colors.HexColor("#1f3a5f"))
+        canvas.drawString(0, self.height - 8, "近12个完整月份｜销售额柱形 + 净流入折线，金额单位：亿元")
+        if self.trend.empty:
+            return
+        sales = self.trend["sales_amount"].astype(float).to_numpy() / 100_000_000
+        flows = self.trend["net_flow"].astype(float).to_numpy() / 100_000_000
+        months = [pd.Timestamp(value).strftime("%y-%m") for value in self.trend["month"]]
+        n = len(sales)
+        left, right = 42, self.width - 8
+        plot_width = max(right - left, 20)
+        step = plot_width / max(n, 1)
+        bar_width = min(step * 0.58, 16)
+        max_sales = max(float(np.max(sales)), 0.01)
+        max_flow = max(float(np.max(np.abs(flows))), 0.01)
+
+        canvas.setStrokeColor(report_colors.HexColor("#d8dee6"))
+        canvas.line(left, 48, right, 48)
+        canvas.line(left, 14, right, 14)
+        canvas.setFillColor(report_colors.HexColor("#1f3a5f"))
+        canvas.setFont("STSong-Light", 6)
+        canvas.drawString(0, 67, "销售额")
+        canvas.drawString(0, 28, "净流入")
+        canvas.setFont("Helvetica", 5.5)
+        canvas.setFillColor(report_colors.HexColor("#677487"))
+
+        points = []
+        for i, (sale, flow) in enumerate(zip(sales, flows)):
+            center_x = left + step * (i + 0.5)
+            bar_height = sale / max_sales * 26
+            canvas.setFillColor(report_colors.HexColor("#1f3a5f"))
+            canvas.rect(center_x - bar_width / 2, 49, bar_width, bar_height, stroke=0, fill=1)
+            flow_y = 14 + (flow / max_flow + 1) * 15
+            points.append((center_x, flow_y))
+            if i % max(1, n // 6) == 0 or i == n - 1:
+                canvas.setFillColor(report_colors.HexColor("#677487"))
+                canvas.drawCentredString(center_x, 3, months[i])
+
+        canvas.setStrokeColor(report_colors.HexColor("#2e7d6f"))
+        canvas.setLineWidth(1.6)
+        for first, second in zip(points[:-1], points[1:]):
+            canvas.line(first[0], first[1], second[0], second[1])
+        canvas.setFillColor(report_colors.HexColor("#2e7d6f"))
+        for x, y in points:
+            canvas.circle(x, y, 1.8, stroke=0, fill=1)
+
+
+class _OnePagerBankChart(Flowable):
+    def __init__(self, bank_data: pd.DataFrame, width: float, height: float = 73):
+        super().__init__()
+        self.bank_data = bank_data.head(4).copy()
+        self.width = width
+        self.height = height
+
+    def wrap(self, availWidth, availHeight):
+        self.width = availWidth
+        return self.width, self.height
+
+    def draw(self):
+        canvas = self.canv
+        canvas.setFont("STSong-Light", 7)
+        canvas.setFillColor(report_colors.HexColor("#1f3a5f"))
+        canvas.drawString(0, self.height - 8, "总行销售贡献｜前4家，单位：亿元")
+        if self.bank_data.empty:
+            return
+        max_value = max(float(self.bank_data["sales_amount"].max()), 1.0)
+        left, right = 65, self.width - 56
+        bar_width = max(right - left, 20)
+        canvas.setFont("STSong-Light", 6.5)
+        for index, row in enumerate(self.bank_data.itertuples(index=False)):
+            y = self.height - 25 - index * 14
+            amount = float(row.sales_amount)
+            share = float(row.sales_share)
+            canvas.setFillColor(report_colors.HexColor("#586677"))
+            canvas.drawString(0, y + 2, str(row.bank)[:12])
+            canvas.setFillColor(report_colors.HexColor("#e8eef4"))
+            canvas.rect(left, y, bar_width, 7, stroke=0, fill=1)
+            canvas.setFillColor(report_colors.HexColor("#1f3a5f"))
+            canvas.rect(left, y, bar_width * amount / max_value, 7, stroke=0, fill=1)
+            canvas.setFillColor(report_colors.HexColor("#526172"))
+            canvas.setFont("Helvetica", 6)
+            canvas.drawRightString(self.width, y + 1, f"{amount / 100_000_000:.2f} | {share:.1%}")
+            canvas.setFont("STSong-Light", 6.5)
+
+
+def build_monthly_onepager_pdf(
+    data: pd.DataFrame,
+    kpi: dict,
+    decisions: pd.DataFrame,
+    conclusions: list[str],
+    data_cutoff: str,
+    data_owner: str,
+    next_update: str,
+) -> bytes:
+    """Create an A4 portrait one-page operating review PDF with vector charts and decision log."""
+    pdfmetrics.registerFont(UnicodeCIDFont("STSong-Light"))
+    buffer = io.BytesIO()
+    page_width, page_height = A4
+    doc = SimpleDocTemplate(
+        buffer, pagesize=A4,
+        leftMargin=10 * mm, rightMargin=10 * mm,
+        topMargin=8 * mm, bottomMargin=8 * mm,
+        title="银行渠道月度经营一页纸",
+    )
+    title_style = ParagraphStyle(
+        "CNTitle", fontName="STSong-Light", fontSize=14, leading=17,
+        alignment=TA_CENTER, textColor=report_colors.HexColor("#1f3a5f"),
+        spaceAfter=3,
+    )
+    meta_style = ParagraphStyle(
+        "CNMeta", fontName="STSong-Light", fontSize=6.7, leading=8.5,
+        textColor=report_colors.HexColor("#586677"), alignment=TA_CENTER,
+    )
+    heading_style = ParagraphStyle(
+        "CNHeading", fontName="STSong-Light", fontSize=8.2, leading=10,
+        textColor=report_colors.HexColor("#1f3a5f"), spaceBefore=4, spaceAfter=3,
+    )
+    body_style = ParagraphStyle(
+        "CNBody", fontName="STSong-Light", fontSize=7.1, leading=9.2,
+        textColor=report_colors.HexColor("#334155"), wordWrap="CJK",
+    )
+    small_style = ParagraphStyle(
+        "CNSmall", fontName="STSong-Light", fontSize=6.3, leading=8,
+        textColor=report_colors.HexColor("#5f6d7c"), wordWrap="CJK",
+    )
+    story = [
+        Paragraph("银行渠道月度经营一页纸", title_style),
+        Paragraph(
+            f"分析期间：{pd.Timestamp(data.month.min()):%Y-%m} 至 {pd.Timestamp(data.month.max()):%Y-%m}"
+            f"｜数据截止：{data_cutoff}｜数据负责人：{data_owner}｜下次更新：{next_update}",
+            meta_style,
+        ),
+        Spacer(1, 3),
+    ]
+    kpi_items = [
+        ("累计销售额", money(kpi["sales"])),
+        ("累计赎回额", money(kpi["redemption"])),
+        ("累计净流入", money(kpi["net_flow"])),
+        ("最新期末保有", money(kpi["aum"])),
+        ("合作总行", f"{kpi['banks']:,} 家"),
+        ("活跃分支机构", f"{kpi['branches']:,} 家"),
+    ]
+    kpi_cells = [
+        Paragraph(f"<b>{label}</b><br/><font size='10'>{value}</font>", body_style)
+        for label, value in kpi_items
+    ]
+    kpi_table = Table(
+        [kpi_cells[:3], kpi_cells[3:]],
+        colWidths=[(page_width - 20 * mm) / 3] * 3,
+        rowHeights=[15 * mm, 15 * mm],
+    )
+    kpi_table.setStyle(TableStyle([
+        ("BACKGROUND", (0, 0), (-1, -1), report_colors.HexColor("#f4f6f8")),
+        ("BOX", (0, 0), (-1, -1), 0.5, report_colors.HexColor("#dfe4ea")),
+        ("INNERGRID", (0, 0), (-1, -1), 0.35, report_colors.HexColor("#dfe4ea")),
+        ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+        ("LEFTPADDING", (0, 0), (-1, -1), 7),
+        ("RIGHTPADDING", (0, 0), (-1, -1), 7),
+    ]))
+    story.extend([kpi_table, Paragraph("本期经营判断", heading_style)])
+    for index, conclusion in enumerate(conclusions[:3], start=1):
+        story.append(Paragraph(f"{index}. {html.escape(conclusion)}", body_style))
+    story.extend([
+        Paragraph("销售与净流入趋势", heading_style),
+        _OnePagerTrendChart(monthly_trend(data), page_width - 20 * mm, 91),
+        Paragraph("总行销售贡献", heading_style),
+    ])
+    bank_data = grouped_performance(data, "bank").sort_values(
+        "sales_amount", ascending=False
+    ).head(4).copy()
+    bank_total = float(bank_data["sales_amount"].sum()) if not bank_data.empty else 0.0
+    bank_data["sales_share"] = (
+        bank_data["sales_amount"] / bank_total if bank_total > 0 else 0.0
+    )
+    story.append(_OnePagerBankChart(bank_data, page_width - 20 * mm, 73))
+    story.append(Paragraph("会议待决策事项", heading_style))
+
+    decision_rows = [[
+        Paragraph("事项", small_style),
+        Paragraph("会议拟定结论", small_style),
+        Paragraph("建议方案", small_style),
+        Paragraph("责任人", small_style),
+        Paragraph("完成日", small_style),
+        Paragraph("状态", small_style),
+    ]]
+    for row in decisions.to_dict("records"):
+        decision_rows.append([
+            Paragraph(html.escape(str(row.get("待决策事项", ""))), small_style),
+            Paragraph(html.escape(str(row.get("会议拟定结论", ""))), small_style),
+            Paragraph(html.escape(str(row.get("建议方案", ""))), small_style),
+            Paragraph(html.escape(str(row.get("牵头责任人 / 部门", ""))), small_style),
+            Paragraph(html.escape(str(row.get("计划完成日期", ""))), small_style),
+            Paragraph(html.escape(str(row.get("决策状态", ""))), small_style),
+        ])
+    decision_table = Table(
+        decision_rows,
+        colWidths=[31 * mm, 34 * mm, 62 * mm, 24 * mm, 20 * mm, 19 * mm],
+        repeatRows=1,
+    )
+    decision_table.setStyle(TableStyle([
+        ("BACKGROUND", (0, 0), (-1, 0), report_colors.HexColor("#e8eef4")),
+        ("TEXTCOLOR", (0, 0), (-1, 0), report_colors.HexColor("#1f3a5f")),
+        ("GRID", (0, 0), (-1, -1), 0.35, report_colors.HexColor("#dfe4ea")),
+        ("VALIGN", (0, 0), (-1, -1), "TOP"),
+        ("LEFTPADDING", (0, 0), (-1, -1), 3),
+        ("RIGHTPADDING", (0, 0), (-1, -1), 3),
+        ("TOPPADDING", (0, 0), (-1, -1), 3),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
+    ]))
+    story.extend([
+        decision_table,
+        Spacer(1, 4),
+        Paragraph(
+            "说明：净流入是期间流量，期末保有是时点存量；机会线索不等于市场潜力或产品适当性结论。"
+            "本页为当前筛选范围的经营复盘摘要，最终资源配置由授权人员决策。",
+            small_style,
+        ),
+    ])
+    doc.build(story)
+    return buffer.getvalue()
 
 
 def render_judgment_card(
