@@ -1,0 +1,5 @@
+date,bank,bank_id,branch,branch_id,province,product,product_id,product_type,sales_amount,redemption_amount,net_flow,end_aum,transaction_id
+2026-11-01,压力测试银行A,BANK_A,营业部,BRANCH_A1,江苏,压力测试基金1,PROD_1,固收,100000,20000,80000,500000,TX-001
+2026-11-01,压力测试银行A,BANK_A,营业部,BRANCH_A1,江苏,压力测试基金1,PROD_1,固收,100000,20000,80000,500000,TX-001
+2026-11-01,压力测试银行B,BANK_B,营业部,BRANCH_B1,浙江,压力测试基金2,PROD_2,权益,120000,30000,90000,600000,TX-002
+2026-11-01,压力测试银行B,BANK_B,杭州分行,BRANCH_B2,浙江,压力测试基金3,PROD_3,指数,,10000,,400000,TX-003
