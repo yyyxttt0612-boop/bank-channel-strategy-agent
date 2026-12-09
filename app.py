@@ -2556,7 +2556,7 @@ with tab_strategy:
         "source_url": st.column_config.TextColumn("来源链接", width="medium"),
     }
     edited_signals = signal_data.copy()
-    with st.expander("外部信号事实表｜7个核心字段", expanded=True):
+    with st.expander("外部信号事实表｜7个核心字段", expanded=False):
         primary_edited = st.data_editor(
             signal_data[primary_signal_columns],
             column_config=signal_config, num_rows="fixed",
