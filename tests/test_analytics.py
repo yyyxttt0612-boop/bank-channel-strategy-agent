@@ -494,7 +494,7 @@ def test_quality_stress_samples_trigger_missing_duplicate_name_and_cross_bank_ch
     sales_raw = pd.read_csv("data/quality_stress_sales_sample.csv")
     sales_clean, sales_errors = validate_and_clean(sales_raw)
     assert sales_errors
-    assert any("sales_amount" in error or "销售" in error for error in sales_errors)
+    assert any("必需数值字段为空或无法转换" in error for error in sales_errors)
 
     diagnostics = duplicate_key_diagnostics(sales_clean)
     assert diagnostics["exact_duplicate_rows"] >= 1
