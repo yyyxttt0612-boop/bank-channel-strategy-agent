@@ -487,3 +487,38 @@ def test_aum_bridge_compares_beginning_aum_to_previous_month_end_only_on_matchin
     # Duplicate key rows also prevent a misleading partial comparison.
     duplicated = pd.concat([frame, frame.iloc[[0]]], ignore_index=True)
     assert aum_bridge_reconciliation(duplicated)["begin_vs_previous_end_delta"] is None
+
+
+
+def test_quality_stress_samples_trigger_missing_duplicate_name_and_cross_bank_checks():
+    sales_raw = pd.read_csv("data/quality_stress_sales_sample.csv")
+    sales_clean, sales_errors = validate_and_clean(sales_raw)
+    assert sales_errors
+    assert any("sales_amount" in error or "销售" in error for error in sales_errors)
+
+    diagnostics = duplicate_key_diagnostics(sales_clean)
+    assert diagnostics["exact_duplicate_rows"] >= 1
+
+    branch_paths = sales_clean[["branch", "bank", "province"]].drop_duplicates()
+    reused_names = (
+        branch_paths.groupby("branch")[["bank", "province"]]
+        .nunique().max(axis=1).gt(1).sum()
+    )
+    assert reused_names >= 1
+
+    roi_raw = pd.read_csv("data/quality_stress_roi_sample.csv")
+    _, roi_errors = validate_and_clean_roi(roi_raw)
+    assert any("费用记录 ID" in error for error in roi_errors)
+
+
+def test_onboarding_templates_have_headers_and_example_rows():
+    expected_templates = [
+        "data/channel_resource_roi_template.csv",
+        "data/bank_product_shelf_template.csv",
+        "data/customer_segment_template.csv",
+        "data/branch_coverage_template.csv",
+    ]
+    for path in expected_templates:
+        template = pd.read_csv(path)
+        assert not template.empty
+        assert len(template.columns) >= 10
