@@ -265,11 +265,13 @@ def aum_bridge_reconciliation(df: pd.DataFrame) -> dict:
     for column in required:
         numeric[column] = pd.to_numeric(current[column], errors="coerce")
     complete_mask = pd.concat(numeric, axis=1).notna().all(axis=1)
-    if not complete_mask.any():
+    if not complete_mask.all():
         return {
             "available": False, "missing_fields": [],
             "difference": np.nan, "observed_end_aum": np.nan,
             "reconciled_end_aum": np.nan,
+            "complete_rows": int(complete_mask.sum()),
+            "total_rows": int(len(current)),
         }
 
     current = current.loc[complete_mask]
