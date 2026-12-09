@@ -17,6 +17,9 @@ OPTIONAL_CATEGORICAL_COLUMNS = [
     "customer_segment", "customer_age_band", "customer_asset_band",
     "risk_tolerance", "customer_source",
 ]
+OPTIONAL_IDENTIFIER_COLUMNS = [
+    "bank_id", "branch_id", "product_id", "transaction_id",
+]
 ALIASES = {
     "日期": "date", "月份": "date", "交易日期": "date",
     "银行": "bank", "银行名称": "bank", "总行": "bank",
@@ -48,6 +51,9 @@ ALIASES = {
     "期初保有": "begin_aum", "期初规模": "begin_aum",
     "投资损益": "investment_pnl", "投资收益": "investment_pnl",
     "其他保有调整": "other_aum_adjustments", "其他规模调整": "other_aum_adjustments",
+    "总行编码": "bank_id", "银行编码": "bank_id",
+    "分支行编码": "branch_id", "网点编码": "branch_id",
+    "产品编码": "product_id", "交易流水号": "transaction_id",
 }
 
 
@@ -80,7 +86,10 @@ def validate_and_clean(df: pd.DataFrame) -> tuple[pd.DataFrame, list[str]]:
             if invalid_count:
                 errors.append(f"可选数值字段 {col} 有 {invalid_count} 行无法转换为数值。")
             out[col] = converted
-    for col in ["bank", "branch", "province", "product", "product_type", *OPTIONAL_CATEGORICAL_COLUMNS]:
+    for col in [
+        "bank", "branch", "province", "product", "product_type",
+        *OPTIONAL_CATEGORICAL_COLUMNS, *OPTIONAL_IDENTIFIER_COLUMNS,
+    ]:
         if col in out.columns:
             out[col] = out[col].astype("string").str.strip()
 
