@@ -1276,23 +1276,73 @@ with tab_profile:
 
         radar_col, category_col = st.columns([0.95, 1.25])
         with radar_col:
-            st.markdown("#### 经营特征雷达")
-            radar = pd.DataFrame({
-                "维度": ["规模贡献", "增长动能", "资金质量", "网点覆盖", "产品分散度", "经营稳定性"],
-                "得分": [
-                    profile.scale_score, profile.growth_score, profile.flow_quality_score,
-                    profile.coverage_score, profile.diversification_score, profile.stability_score,
-                ],
-            })
-            radar_fig = px.line_polar(
-                radar, r="得分", theta="维度", line_close=True, range_r=[0, 100]
-            )
-            radar_fig.update_traces(fill="toself")
-            radar_fig.update_layout(
-                height=360, margin=dict(t=20, l=25, r=25, b=20), showlegend=False
-            )
-            st.plotly_chart(radar_fig, use_container_width=True)
-            st.caption("雷达数值是当前同组 0–100 分位，不是绝对能力评价；50 分附近约为同组中位。")
+            radar_score_columns = [
+                "scale_score", "growth_score", "flow_quality_score",
+                "coverage_score", "diversification_score", "stability_score",
+            ]
+            radar_labels = [
+                "规模贡献", "增长动能", "资金质量",
+                "网点覆盖", "产品分散度", "经营稳定性",
+            ]
+            selected_scores = [
+                float(profile[column]) for column in radar_score_columns
+            ]
+            peer_medians = [
+                float(profiles[column].median()) for column in radar_score_columns
+            ]
+            peer_count = len(profiles)
+            if peer_count < 5:
+                st.markdown(f"#### 指标条｜样本 n={peer_count}，分位仅供参考")
+                radar_fig = go.Figure()
+                radar_fig.add_trace(go.Bar(
+                    y=radar_labels, x=selected_scores, orientation="h",
+                    name=selected_profile, marker_color=COLOR_SCALE,
+                    text=[f"{value:.0f}" for value in selected_scores],
+                    textposition="outside",
+                ))
+                for index, median_value in enumerate(peer_medians):
+                    radar_fig.add_shape(
+                        type="line", x0=median_value, x1=median_value,
+                        y0=index - 0.34, y1=index + 0.34,
+                        xref="x", yref="y",
+                        line=dict(color=COLOR_BASELINE, width=2, dash="dash"),
+                    )
+                radar_fig.add_trace(go.Scatter(
+                    x=[None], y=[None], mode="lines",
+                    name="组内中位数", line=dict(color=COLOR_BASELINE, dash="dash", width=2),
+                ))
+                radar_fig.update_layout(
+                    height=340, margin=dict(t=10, l=10, r=35, b=10),
+                    xaxis=dict(title="当前同组分位得分", range=[0, 110]),
+                    yaxis=dict(autorange="reversed"),
+                    legend=dict(orientation="h", y=-0.15),
+                )
+                st.plotly_chart(radar_fig, use_container_width=True)
+                st.caption("样本少于5个对象时不使用雷达图；虚线为当前同组各项中位数。")
+            else:
+                st.markdown(f"#### 经营特征雷达｜样本 n={peer_count}")
+                closed_labels = radar_labels + [radar_labels[0]]
+                radar_fig = go.Figure()
+                radar_fig.add_trace(go.Scatterpolar(
+                    r=selected_scores + [selected_scores[0]],
+                    theta=closed_labels, fill="toself",
+                    name=selected_profile,
+                    line=dict(color=COLOR_SCALE, width=2),
+                    fillcolor="rgba(31,58,95,0.10)",
+                ))
+                radar_fig.add_trace(go.Scatterpolar(
+                    r=peer_medians + [peer_medians[0]],
+                    theta=closed_labels, mode="lines",
+                    name="组内中位数",
+                    line=dict(color=COLOR_BASELINE, width=2, dash="dash"),
+                ))
+                radar_fig.update_layout(
+                    height=360, margin=dict(t=20, l=25, r=25, b=20),
+                    polar=dict(radialaxis=dict(visible=True, range=[0, 100])),
+                    legend=dict(orientation="h", y=-0.12),
+                )
+                st.plotly_chart(radar_fig, use_container_width=True)
+                st.caption("雷达数值为当前同组0–100分位；实线为选中对象，虚线为组内中位线。")
 
         with category_col:
             st.markdown("#### 分类标签")
