@@ -305,11 +305,11 @@ class _OnePagerTrendChart(Flowable):
         canvas = self.canv
         canvas.setFont("STSong-Light", 7)
         canvas.setFillColor(report_colors.HexColor("#1f3a5f"))
-        canvas.drawString(0, self.height - 8, "近12个完整月份｜销售额柱形 + 净流入折线，金额单位：亿元")
+        canvas.drawString(0, self.height - 8, "近12个完整月份｜销售额柱形 + 净流入折线，金额单位：万元")
         if self.trend.empty:
             return
-        sales = self.trend["sales_amount"].astype(float).to_numpy() / 100_000_000
-        flows = self.trend["net_flow"].astype(float).to_numpy() / 100_000_000
+        sales = self.trend["sales_amount"].astype(float).to_numpy() / 10_000
+        flows = self.trend["net_flow"].astype(float).to_numpy() / 10_000
         months = [pd.Timestamp(value).strftime("%y-%m") for value in self.trend["month"]]
         n = len(sales)
         left, right = 42, self.width - 8
@@ -373,7 +373,7 @@ class _OnePagerBankChart(Flowable):
         canvas = self.canv
         canvas.setFont("STSong-Light", 7)
         canvas.setFillColor(report_colors.HexColor("#1f3a5f"))
-        canvas.drawString(0, self.height - 8, "总行销售贡献｜前4家，单位：亿元")
+        canvas.drawString(0, self.height - 8, "总行销售贡献｜前4家，单位：万元")
         if self.bank_data.empty:
             return
         max_value = max(float(self.bank_data["sales_amount"].max()), 1.0)
@@ -392,7 +392,7 @@ class _OnePagerBankChart(Flowable):
             canvas.rect(left, y, bar_width * amount / max_value, 7, stroke=0, fill=1)
             canvas.setFillColor(report_colors.HexColor("#526172"))
             canvas.setFont("Helvetica", 6)
-            canvas.drawRightString(self.width, y + 1, f"{amount / 100_000_000:.2f} | {share:.1%}")
+            canvas.drawRightString(self.width, y + 1, f"{amount / 10_000:,.1f}万元 | {share:.1%}")
             canvas.setFont("STSong-Light", 6.5)
         if self.demo_watermark:
             canvas.setFillColor(report_colors.HexColor("#8b581f"))
@@ -584,7 +584,7 @@ def scenario_interval_figure(
     spread = base.abs() * max(float(volatility), 0.01) * np.sqrt(np.arange(1, len(base) + 1))
     upper = base + spread
     lower = base - spread
-    scale_factor = 100_000_000.0
+    scale_factor = 10_000.0
 
     fig = go.Figure()
     fig.add_trace(go.Scatter(
@@ -607,11 +607,12 @@ def scenario_interval_figure(
             mode="lines+markers", name=name,
             line=dict(color=color, width=2.5, dash=dash),
             marker=dict(size=7),
-            hovertemplate=f"第%{{x}}年<br>{axis_title} %{{y:.2f}} 亿元<extra>{scenario}</extra>",
+            hovertemplate=f"第%{{x}}年<br>{axis_title} %{{y:,.1f}} 万元<extra>{scenario}</extra>",
         ))
     fig.update_layout(
         height=340, margin=dict(t=42, l=45, r=15, b=35),
         xaxis=dict(tickmode="array", tickvals=years, ticktext=[f"第{int(year)}年" for year in years]),
+        yaxis=dict(tickformat=",.1f"),
         yaxis_title="",
         legend=dict(orientation="h", y=1.18, x=0),
         paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
@@ -734,19 +735,19 @@ def make_tree_chart(data: pd.DataFrame, metric: str = "sales_amount"):
     grouped = data.groupby(["bank", "province", "branch"], as_index=False, dropna=False)[metric].sum()
     if grouped.empty or grouped[metric].sum() <= 0:
         return None
-    display_metric = "销售额（亿元）" if metric == "sales_amount" else f"{metric}（亿元）"
-    grouped["amount_yi"] = grouped[metric] / 100_000_000
+    display_metric = "销售额（万元）" if metric == "sales_amount" else f"{metric}（万元）"
+    grouped["amount_wan"] = grouped[metric] / 10_000
     fig = px.sunburst(
-        grouped, path=["bank", "province", "branch"], values="amount_yi",
-        color="amount_yi", color_continuous_scale=["#e8eef4", COLOR_SCALE], maxdepth=3,
-        labels={"amount_yi": display_metric},
+        grouped, path=["bank", "province", "branch"], values="amount_wan",
+        color="amount_wan", color_continuous_scale=["#e8eef4", COLOR_SCALE], maxdepth=3,
+        labels={"amount_wan": display_metric},
     )
     fig.update_traces(
         textinfo="label+percent entry",
         insidetextorientation="radial",
         hovertemplate=(
             "<b>%{label}</b><br>" + display_metric
-            + "：%{value:,.2f}<br>占上级：%{percentParent:.1%}<extra></extra>"
+            + "：%{value:,.1f}<br>占上级：%{percentParent:.1%}<extra></extra>"
         ),
     )
     fig.update_layout(
@@ -1385,44 +1386,44 @@ with tab_history:
     if not trend.empty:
         st.markdown("#### 月度趋势｜销售额与净流入分图展示")
         trend_plot = trend.copy()
-        trend_plot["sales_yi"] = trend_plot["sales_amount"] / 100_000_000
-        trend_plot["net_flow_yi"] = trend_plot["net_flow"] / 100_000_000
+        trend_plot["sales_wan"] = trend_plot["sales_amount"] / 10_000
+        trend_plot["net_flow_wan"] = trend_plot["net_flow"] / 10_000
         fig = make_subplots(
             rows=2, cols=1, shared_xaxes=True, vertical_spacing=0.10,
             row_heights=[0.5, 0.5],
-            subplot_titles=("销售额趋势｜亿元", "净流入趋势｜亿元"),
+            subplot_titles=("销售额趋势｜万元", "净流入趋势｜万元"),
         )
         fig.add_trace(
             go.Scatter(
-                x=trend_plot["month"], y=trend_plot["sales_yi"], name="销售额",
+                x=trend_plot["month"], y=trend_plot["sales_wan"], name="销售额",
                 mode="lines+markers",
                 line=dict(color=COLOR_SCALE, width=2.4),
                 marker=dict(size=4, color=COLOR_SCALE),
-                hovertemplate="%{x|%Y-%m}<br>销售额 %{y:.2f} 亿元<extra></extra>",
+                hovertemplate="%{x|%Y-%m}<br>销售额 %{y:,.1f} 万元<extra></extra>",
             ),
             row=1, col=1,
         )
         latest_net = trend_plot.iloc[-1]
         fig.add_trace(
             go.Scatter(
-                x=trend_plot["month"], y=trend_plot["net_flow_yi"],
+                x=trend_plot["month"], y=trend_plot["net_flow_wan"],
                 name="净流入", mode="lines+markers",
                 line=dict(color=COLOR_QUALITY, width=2.5),
                 marker=dict(size=5, color=COLOR_QUALITY),
-                hovertemplate="%{x|%Y-%m}<br>净流入 %{y:.2f} 亿元<extra></extra>",
+                hovertemplate="%{x|%Y-%m}<br>净流入 %{y:,.1f} 万元<extra></extra>",
             ),
             row=2, col=1,
         )
         fig.add_annotation(
-            x=latest_net["month"], y=latest_net["net_flow_yi"],
-            text=f"最新 {latest_net['net_flow_yi']:.2f}",
+            x=latest_net["month"], y=latest_net["net_flow_wan"],
+            text=f"最新 {latest_net['net_flow_wan']:,.1f} 万元",
             showarrow=True, arrowhead=2, ax=-28, ay=-24,
             font=dict(size=10, color=COLOR_QUALITY),
             row=2, col=1,
         )
         fig.add_hline(y=0, line_dash="dot", line_color=COLOR_BASELINE, row=2, col=1)
-        fig.update_yaxes(title_text="", row=1, col=1, zeroline=False)
-        fig.update_yaxes(title_text="", row=2, col=1, zeroline=False)
+        fig.update_yaxes(title_text="", tickformat=",.1f", row=1, col=1, zeroline=False)
+        fig.update_yaxes(title_text="", tickformat=",.1f", row=2, col=1, zeroline=False)
         fig.update_xaxes(title_text="", tickformat="%Y-%m", row=2, col=1)
         fig.update_layout(
             height=520, margin=dict(t=58, l=35, r=15, b=36),
@@ -1457,17 +1458,18 @@ with tab_history:
         bank_perf = grouped_performance(df, "bank").sort_values("sales_amount")
         if not bank_perf.empty:
             bank_plot = bank_perf.copy()
-            bank_plot["sales_yi"] = bank_plot["sales_amount"] / 100_000_000
+            bank_plot["sales_wan"] = bank_plot["sales_amount"] / 10_000
             bank_fig = px.bar(
-                bank_plot, x="sales_yi", y="bank", orientation="h",
+                bank_plot, x="sales_wan", y="bank", orientation="h",
                 color="net_flow_rate", color_continuous_scale=["#e8f1ee", COLOR_QUALITY],
                 labels={
-                    "sales_yi": "累计销售额（亿元）", "bank": "总行",
+                    "sales_wan": "累计销售额（万元）", "bank": "总行",
                     "net_flow_rate": "累计净流入率",
                 },
             )
             bank_fig.update_layout(
                 height=max(260, 55 * len(bank_perf)), margin=dict(t=10, l=10, r=65, b=10),
+                xaxis_tickformat=",.1f",
                 coloraxis_showscale=False, paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
             )
             render_plotly_chart(bank_fig, use_container_width=True)
@@ -1475,10 +1477,10 @@ with tab_history:
         st.markdown("#### 产品类型销售结构")
         type_mix = df.groupby("product_type", as_index=False)["sales_amount"].sum()
         if not type_mix.empty:
-            type_mix["sales_yi"] = type_mix["sales_amount"] / 100_000_000
+            type_mix["sales_wan"] = type_mix["sales_amount"] / 10_000
             type_fig = px.pie(
-                type_mix, names="product_type", values="sales_yi", hole=0.58,
-                labels={"product_type": "产品类型", "sales_yi": "销售额（亿元）"},
+                type_mix, names="product_type", values="sales_wan", hole=0.58,
+                labels={"product_type": "产品类型", "sales_wan": "销售额（万元）"},
             )
             type_fig.update_traces(textposition="inside", textinfo="label+percent")
             type_fig.update_layout(height=330, margin=dict(t=10, l=10, r=10, b=10), showlegend=False)
@@ -1562,12 +1564,12 @@ with tab_history:
                 branch_view = branch_view.sort_values("sales_amount", ascending=False).head(15).copy()
                 branch_view["org_path"] = branch_view[["bank", "province", "branch"]].astype(str).agg(" / ".join, axis=1)
                 branch_view = branch_view.sort_values("sales_amount")
-                branch_view["sales_yi"] = branch_view["sales_amount"] / 100_000_000
+                branch_view["sales_wan"] = branch_view["sales_amount"] / 10_000
                 bfig = px.bar(
-                    branch_view, x="sales_yi", y="org_path", orientation="h",
+                    branch_view, x="sales_wan", y="org_path", orientation="h",
                     color="net_flow_rate", color_continuous_scale=["#e8f1ee", COLOR_QUALITY],
                     labels={
-                        "sales_yi": "累计销售额（亿元）",
+                        "sales_wan": "累计销售额（万元）",
                         "org_path": "总行 / 省份 / 分支行",
                         "net_flow_rate": "累计净流入率",
                     },
@@ -1575,6 +1577,7 @@ with tab_history:
                 )
                 bfig.update_layout(
                     height=440, margin=dict(t=10, l=10, r=15, b=10),
+                    xaxis_tickformat=",.1f",
                     coloraxis_showscale=False, paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
                 )
                 render_plotly_chart(bfig, use_container_width=True)
@@ -1596,20 +1599,21 @@ with tab_history:
             with c1:
                 product_mix = org_data.groupby("product_type", as_index=False)["sales_amount"].sum()
                 if not product_mix.empty:
-                    product_mix["sales_yi"] = product_mix["sales_amount"] / 100_000_000
+                    product_mix["sales_wan"] = product_mix["sales_amount"] / 10_000
                     mix_fig = px.pie(
-                        product_mix, names="product_type", values="sales_yi", hole=0.5,
-                        labels={"product_type": "产品类型", "sales_yi": "销售额（亿元）"},
+                        product_mix, names="product_type", values="sales_wan", hole=0.5,
+                        labels={"product_type": "产品类型", "sales_wan": "销售额（万元）"},
                     )
                     render_plotly_chart(mix_fig, use_container_width=True)
             with c2:
                 branch_trend = monthly_trend(org_data)
-                branch_trend["sales_yi"] = branch_trend["sales_amount"] / 100_000_000
+                branch_trend["sales_wan"] = branch_trend["sales_amount"] / 10_000
                 branch_line = px.line(
-                    branch_trend, x="month", y="sales_yi", markers=True,
+                    branch_trend, x="month", y="sales_wan", markers=True,
                     color_discrete_sequence=[COLOR_SCALE],
-                    labels={"month": "月份", "sales_yi": "销售额（亿元）"},
+                    labels={"month": "月份", "sales_wan": "销售额（万元）"},
                 )
+                branch_line.update_layout(yaxis_tickformat=",.1f")
                 render_plotly_chart(branch_line, use_container_width=True)
 
 with tab_product:
@@ -1700,13 +1704,13 @@ with tab_product:
     product_perf = grouped_performance(product_data, dimension)
     if not product_perf.empty:
         product_plot = product_perf.copy()
-        product_plot["sales_yi"] = product_plot["sales_amount"] / 100_000_000
+        product_plot["sales_wan"] = product_plot["sales_amount"] / 10_000
         product_fig = px.bar(
-            product_plot.sort_values("sales_amount"), x="sales_yi", y=dimension,
+            product_plot.sort_values("sales_amount"), x="sales_wan", y=dimension,
             orientation="h", color="net_flow_rate",
             color_continuous_scale=["#e8f1ee", COLOR_QUALITY],
             labels={
-                "sales_yi": "累计销售额（亿元）",
+                "sales_wan": "累计销售额（万元）",
                 dimension: product_dimension,
                 "net_flow_rate": "累计净流入率",
             },
@@ -1714,6 +1718,7 @@ with tab_product:
         )
         product_fig.update_layout(
             height=max(330, 42 * len(product_perf)), margin=dict(t=10, l=10, r=10, b=10),
+            xaxis_tickformat=",.1f",
             coloraxis_showscale=False, paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
         )
         render_plotly_chart(product_fig, use_container_width=True)
@@ -2857,12 +2862,12 @@ with tab_strategy:
             "当前最近12个月净流入为正，按净流入额年增速复合推演；仍需留意产品结构和市场变化。"
         )
         proj_fig = scenario_interval_figure(
-            projection, "projected_net_flow", net_vol, "推演净流入额（亿元）"
+            projection, "projected_net_flow", net_vol, "推演净流入额（万元）"
         )
         st.markdown("**净流入情景路径｜实线为基准，虚线为谨慎 / 乐观，点线为基准上下各 1 个历史波动标准差**")
         render_plotly_chart(proj_fig, use_container_width=True)
         sales_fig = scenario_interval_figure(
-            projection, "projected_sales", sales_vol, "推演销售额（亿元）"
+            projection, "projected_sales", sales_vol, "推演销售额（万元）"
         )
         st.markdown("**销售额情景路径｜实线为基准，虚线为谨慎 / 乐观，点线为基准上下各 1 个历史波动标准差**")
         render_plotly_chart(sales_fig, use_container_width=True)
