@@ -5,6 +5,8 @@ import importlib
 import numpy as np
 import pandas as pd
 import plotly.express as px
+import plotly.graph_objects as go
+from plotly.subplots import make_subplots
 import streamlit as st
 
 # Reload analytics after GitHub hot updates in a warm Streamlit process.
@@ -43,47 +45,89 @@ st.set_page_config(
     initial_sidebar_state="expanded",
 )
 
+COLOR_SCALE = "#1f3a5f"
+COLOR_QUALITY = "#2e7d6f"
+COLOR_WARNING = "#a05a12"
+COLOR_BASELINE = "#8a94a0"
+COLOR_PALE = "#e8eef4"
+px.defaults.template = "plotly_white"
+px.defaults.color_discrete_sequence = [
+    COLOR_SCALE, COLOR_QUALITY, COLOR_WARNING, COLOR_BASELINE
+]
+px.defaults.color_continuous_scale = [COLOR_PALE, COLOR_SCALE]
+
 st.markdown(
     """
     <style>
-      .stApp { background: #f4f7fb; }
-      .block-container { max-width: 1580px; padding-top: 1.1rem; padding-bottom: 3rem; }
-      [data-testid="stHeader"] { background: rgba(244,247,251,0.85); }
+      html, body, [class*="css"] { font-size: 14px; line-height: 1.7; }
+      .stApp { background: #f7f8fa; color: #243243; }
+      .block-container { max-width: 1580px; min-width: 0; padding-top: 1rem; padding-bottom: 3rem; }
+      [data-testid="stHeader"] { background: rgba(247,248,250,0.96); }
+      h1 { font-size: 22px !important; line-height: 1.35 !important; }
+      h2 { font-size: 22px !important; line-height: 1.35 !important; }
+      h3, [data-testid="stSubheader"] { font-size: 17px !important; line-height: 1.4 !important; }
+      p, li, label, [data-testid="stMarkdownContainer"] { font-size: 14px; line-height: 1.7; }
+      small, .stCaption, [data-testid="stCaptionContainer"] { font-size: 12px !important; line-height: 1.6; }
       [data-testid="stMetric"] {
-        background: #ffffff; border: 1px solid #e5eaf2; border-radius: 14px;
-        padding: 14px 16px; box-shadow: 0 2px 8px rgba(25,45,75,0.035);
+        background: #ffffff; border: 1px solid #dfe4ea; border-radius: 8px;
+        padding: 12px 14px; min-width: 0; box-shadow: none;
       }
-      [data-testid="stMetricLabel"] { color: #62718a; font-size: 0.82rem; }
+      [data-testid="stMetricLabel"] { color: #526172; font-size: 12px; white-space: normal; overflow-wrap: anywhere; }
       [data-testid="stMetricValue"] {
-        color: #14243a; font-weight: 700; font-size: clamp(1.05rem, 1.25vw, 1.45rem);
-        line-height: 1.2; white-space: normal; overflow-wrap: anywhere;
+        color: #172b45; font-weight: 700;
+        font-size: clamp(16px, 2vw, 20px) !important;
+        line-height: 1.3; white-space: normal; overflow-wrap: anywhere;
+        text-overflow: clip !important; min-width: 0;
       }
-      [data-testid="stMetricLabel"] { white-space: normal; overflow-wrap: anywhere; }
-      [data-testid="stDataFrame"] { max-width: 100%; }
-      div[data-testid="stTabs"] button { font-weight: 600; }
+      [data-testid="stDataFrame"] { max-width: 100%; min-width: 0; overflow-x: auto; }
+      [data-testid="stDataEditor"] { max-width: 100%; min-width: 0; overflow-x: auto; }
+      div[data-testid="stTabs"] button { font-weight: 600; font-size: 14px; }
       .hero {
-        background: linear-gradient(115deg, #142b49 0%, #1d4567 70%, #24627a 100%);
-        color: white; padding: 22px 26px; border-radius: 18px; margin-bottom: 16px;
+        background: #1f3a5f; color: white; padding: 18px 22px;
+        border-radius: 8px; margin-bottom: 12px;
       }
-      .hero-kicker { color: #b9d7e8; font-size: 0.78rem; letter-spacing: .08em; }
-      .hero-title { color: white; font-size: 1.7rem; font-weight: 700; margin: 5px 0 4px; }
-      .hero-sub { color: #d8e6f1; font-size: 0.92rem; }
-      .section-note { color: #66758a; font-size: 0.88rem; }
+      .hero-kicker { color: #d7e0ea; font-size: 12px; letter-spacing: .06em; }
+      .hero-title { color: white; font-size: 22px; font-weight: 700; margin: 4px 0; }
+      .hero-sub { color: #e2e8ef; font-size: 14px; }
+      .section-note { color: #566477; font-size: 12px; line-height: 1.7; }
       .path-chip {
-        display: inline-block; color: #1d4567; background: #eaf2f8;
-        border: 1px solid #d7e5ef; padding: 5px 10px; border-radius: 8px;
-        margin: 2px 4px 2px 0; font-size: .83rem; font-weight: 600;
+        display: inline-block; color: #1f3a5f; background: #edf1f5;
+        border: 1px solid #d7dfe7; padding: 4px 8px; border-radius: 6px;
+        margin: 2px 4px 2px 0; font-size: 12px; font-weight: 600;
       }
       .tag {
-        display: inline-block; padding: 5px 9px; margin: 3px 5px 3px 0;
-        border-radius: 8px; background: #edf3f8; color: #24445f;
-        border: 1px solid #dce7ef; font-size: .84rem;
+        display: inline-block; padding: 4px 8px; margin: 3px 5px 3px 0;
+        border-radius: 6px; background: #edf1f5; color: #24445f;
+        border: 1px solid #dce3ea; font-size: 12px;
       }
-      .tag-risk { background: #fff2ed; color: #8d3b21; border-color: #f4d6c8; }
-      .tag-good { background: #eaf6f1; color: #22634c; border-color: #cfe8dc; }
+      .tag-risk { background: #fbf1e4; color: #8a4d08; border-color: #ead5b7; }
+      .tag-good { background: #eaf3f0; color: #2e7d6f; border-color: #cfe2dc; }
+      .kpi-card {
+        background: #fff; border: 1px solid #dfe4ea; border-radius: 8px;
+        padding: 10px 12px; min-width: 0; min-height: 142px;
+      }
+      .kpi-label { color: #526172; font-size: 12px; font-weight: 600; }
+      .kpi-value {
+        color: #1f3a5f; font-size: clamp(16px, 2vw, 20px); font-weight: 700;
+        line-height: 1.25; min-width: 0; white-space: normal; overflow-wrap: anywhere;
+        text-overflow: clip;
+      }
+      .kpi-change { color: #596778; font-size: 12px; line-height: 1.45; min-height: 34px; }
+      .judgment-card {
+        background: #fff; border: 1px solid #dfe4ea; border-top: 3px solid #1f3a5f;
+        border-radius: 8px; padding: 14px 15px; min-height: 230px; height: 100%;
+        box-sizing: border-box; min-width: 0;
+      }
+      .judgment-card.quality { border-top-color: #2e7d6f; }
+      .judgment-card.warning { border-top-color: #a05a12; }
+      .judgment-title { color: #526172; font-size: 12px; font-weight: 700; }
+      .judgment-primary { color: #1f3a5f; font-size: 22px; font-weight: 700; line-height: 1.3; margin: 10px 0; }
+      .judgment-summary { color: #27384b; font-size: 14px; line-height: 1.7; min-height: 52px; }
+      .judgment-evidence { color: #6c7785; font-size: 12px; line-height: 1.6; margin-top: 10px; }
+      .meta-strip { font-size: 12px; color: #526172; line-height: 1.6; }
       .subtle-card {
-        background: white; border: 1px solid #e5eaf2; border-radius: 13px;
-        padding: 14px 16px; min-height: 94px;
+        background: white; border: 1px solid #dfe4ea; border-radius: 8px;
+        padding: 12px 14px; min-height: 94px;
       }
     </style>
     """,
@@ -101,13 +145,127 @@ SIGNAL_TEMPLATE = pd.DataFrame(columns=SIGNAL_COLUMNS)
 
 
 def money(value: float) -> str:
-    value = float(value or 0)
-    absolute = abs(value)
+    """Format all currency values as either 亿元 or 万元; negatives use accounting brackets."""
+    number = 0.0 if value is None or pd.isna(value) else float(value)
+    absolute = abs(number)
     if absolute >= 100_000_000:
-        return f"{value / 100_000_000:,.2f} 亿"
-    if absolute >= 10_000:
-        return f"{value / 10_000:,.1f} 万"
-    return f"{value:,.0f}"
+        formatted = f"{absolute / 100_000_000:,.2f} 亿元"
+    else:
+        formatted = f"{absolute / 10_000:,.3f} 万元"
+    return f"({formatted})" if number < 0 else formatted
+
+
+def _monthly_kpi_history(data: pd.DataFrame) -> pd.DataFrame:
+    records = []
+    org_keys = [column for column in ["bank", "province", "branch"] if column in data.columns]
+    for month, group in data.groupby("month", sort=True):
+        branches = group[org_keys].drop_duplicates().shape[0] if org_keys else 0
+        records.append({
+            "month": pd.Timestamp(month),
+            "sales": float(group["sales_amount"].sum()),
+            "redemption": float(group["redemption_amount"].sum()),
+            "net_flow": float(group["net_flow"].sum()),
+            "aum": float(group["end_aum"].sum()),
+            "banks": int(group["bank"].nunique()),
+            "branches": int(branches),
+        })
+    return pd.DataFrame(records).sort_values("month").set_index("month") if records else pd.DataFrame()
+
+
+def _kpi_change_text(history: pd.DataFrame, field: str, kind: str = "money") -> str:
+    if history.empty:
+        return "缺少可比历史数据"
+    latest_month = history.index.max()
+    current = float(history.loc[latest_month, field])
+    labels = []
+    for label, offset in [("同比", 12), ("环比", 1)]:
+        comparison_month = latest_month - pd.DateOffset(months=offset)
+        if comparison_month not in history.index:
+            labels.append(f"{label}样本不足")
+            continue
+        previous = float(history.loc[comparison_month, field])
+        difference = current - previous
+        if kind == "count":
+            labels.append(f"{label} {difference:+,.0f} 家")
+        elif previous > 0:
+            labels.append(f"{label} {difference / previous:+.1%}")
+        else:
+            labels.append(f"{label}差额 {money(difference)}")
+    return "  |  ".join(labels)
+
+
+def _sparkline_figure(values: pd.Series, color: str) -> go.Figure:
+    clean = pd.to_numeric(values, errors="coerce").dropna().tail(12)
+    fig = go.Figure()
+    if not clean.empty:
+        fig.add_trace(go.Scatter(
+            x=list(range(len(clean))), y=clean.tolist(), mode="lines",
+            line=dict(color=color, width=2), hoverinfo="skip",
+        ))
+    fig.update_layout(
+        height=34, margin=dict(l=0, r=0, t=0, b=0), showlegend=False,
+        paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
+        xaxis=dict(visible=False, fixedrange=True),
+        yaxis=dict(visible=False, fixedrange=True),
+    )
+    return fig
+
+
+def render_kpi_cards(data: pd.DataFrame, summary: dict) -> None:
+    history = _monthly_kpi_history(data)
+    if history.empty:
+        return
+    latest_month = history.index.max()
+    rate = summary.get("net_flow_rate", 0.0)
+    redemption_rate = summary.get("redemption_rate", 0.0)
+    specifications = [
+        ("累计销售额", money(summary["sales"]), _kpi_change_text(history, "sales"),
+         history["sales"], COLOR_SCALE),
+        ("累计赎回额", money(summary["redemption"]),
+         f"{_kpi_change_text(history, 'redemption')}  |  赎回率 {redemption_rate:.1%}",
+         history["redemption"], COLOR_WARNING),
+        ("累计净流入", money(summary["net_flow"]),
+         f"{_kpi_change_text(history, 'net_flow')}  |  净流入率 {rate:.1%}",
+         history["net_flow"], COLOR_QUALITY),
+        ("最新期末保有", money(summary["aum"]), _kpi_change_text(history, "aum"),
+         history["aum"], COLOR_SCALE),
+        ("合作总行", f"{summary['banks']:,} 家", _kpi_change_text(history, "banks", "count"),
+         history["banks"], COLOR_BASELINE),
+        ("活跃分支机构", f"{summary['branches']:,} 家",
+         _kpi_change_text(history, "branches", "count"),
+         history["branches"], COLOR_BASELINE),
+    ]
+    st.markdown("### 核心经营指标｜数值、变化与近12期趋势")
+    for row_index in range(2):
+        columns = st.columns(3)
+        for offset, column in enumerate(columns):
+            label, value, change, series, color = specifications[row_index * 3 + offset]
+            with column.container(border=True):
+                st.markdown(f'<div class="kpi-label">{html.escape(label)}</div>', unsafe_allow_html=True)
+                st.markdown(f'<div class="kpi-value">{html.escape(value)}</div>', unsafe_allow_html=True)
+                st.markdown(f'<div class="kpi-change">{html.escape(change)}</div>', unsafe_allow_html=True)
+                st.plotly_chart(
+                    _sparkline_figure(series, color),
+                    use_container_width=True,
+                    config={"displayModeBar": False, "staticPlot": True},
+                    key=f"kpi_sparkline_{row_index}_{offset}",
+                )
+    st.caption(f"趋势按当前筛选范围汇总，最多展示最近12个完整月度期间；统计截至 {latest_month:%Y-%m}。")
+
+
+def render_judgment_card(
+    column, title: str, primary: str, summary: str, evidence: str, variant: str = "scale"
+) -> None:
+    safe = [html.escape(str(value)) for value in [title, primary, summary, evidence]]
+    column.markdown(
+        f'<div class="judgment-card {variant}">'
+        f'<div class="judgment-title">{safe[0]}</div>'
+        f'<div class="judgment-primary">{safe[1]}</div>'
+        f'<div class="judgment-summary">{safe[2]}</div>'
+        f'<div class="judgment-evidence">{safe[3]}</div>'
+        '</div>',
+        unsafe_allow_html=True,
+    )
 
 
 def filter_scope(
