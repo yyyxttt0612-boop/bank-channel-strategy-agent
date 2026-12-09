@@ -1267,7 +1267,7 @@ decision_specs = [
             "决策状态": st.session_state[f"decision_status_{decision['key']}"],
         })
 
-edited_home_decisions = pd.DataFrame(home_decisions)
+    edited_home_decisions = pd.DataFrame(home_decisions)
     st.download_button(
         "导出本期经营结论与会议决策记录",
         edited_home_decisions.to_csv(index=False).encode("utf-8-sig"),
