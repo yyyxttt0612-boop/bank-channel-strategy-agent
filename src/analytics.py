@@ -297,44 +297,79 @@ def duplicate_key_diagnostics(df: pd.DataFrame) -> dict:
 
 
 def aum_bridge_reconciliation(df: pd.DataFrame) -> dict:
-    """Reconcile latest-month end AUM to beginning AUM, net flows and investment/other changes."""
+    """Reconcile end AUM and compare begin AUM with the prior month's end snapshot."""
     required = {
         "begin_aum", "net_flow", "investment_pnl", "other_aum_adjustments", "end_aum"
     }
     missing = sorted(required.difference(df.columns))
+    empty_result = {
+        "available": False, "missing_fields": missing,
+        "difference": np.nan, "observed_end_aum": np.nan,
+        "reconciled_end_aum": np.nan, "begin_vs_previous_end_delta": None,
+    }
     valid = all(
         column in df.columns and pd.to_numeric(df[column], errors="coerce").notna().any()
         for column in required
     )
     if df.empty or not valid:
-        return {
-            "available": False, "missing_fields": missing,
-            "difference": np.nan, "observed_end_aum": np.nan,
-            "reconciled_end_aum": np.nan,
-        }
+        return empty_result
 
-    latest = pd.Timestamp(df["month"].max())
-    current = df[df["month"] == latest].copy()
-    numeric = {}
-    for column in required:
-        numeric[column] = pd.to_numeric(current[column], errors="coerce")
+    latest = pd.Timestamp(df["month"].max()).to_period("M").to_timestamp()
+    current = df[pd.to_datetime(df["month"]).dt.to_period("M").dt.to_timestamp() == latest].copy()
+    numeric = {
+        column: pd.to_numeric(current[column], errors="coerce")
+        for column in required
+    }
     complete_mask = pd.concat(numeric, axis=1).notna().all(axis=1)
     if not complete_mask.all():
         return {
-            "available": False, "missing_fields": [],
-            "difference": np.nan, "observed_end_aum": np.nan,
-            "reconciled_end_aum": np.nan,
+            **empty_result, "missing_fields": [],
             "complete_rows": int(complete_mask.sum()),
             "total_rows": int(len(current)),
         }
 
-    current = current.loc[complete_mask]
+    current = current.loc[complete_mask].copy()
     begin = float(pd.to_numeric(current["begin_aum"]).sum())
     flow = float(pd.to_numeric(current["net_flow"]).sum())
     pnl = float(pd.to_numeric(current["investment_pnl"]).sum())
     other = float(pd.to_numeric(current["other_aum_adjustments"]).sum())
     observed = float(pd.to_numeric(current["end_aum"]).sum())
     reconciled = begin + flow + pnl + other
+
+    # Compare only when the prior and current snapshots have a one-to-one, identical
+    # business grain. If keys differ, records duplicate, or coverage changes, return None.
+    key_candidates = [
+        "bank_id", "bank", "province", "branch_id", "branch",
+        "product_id", "product", "customer_segment", "customer_age_band",
+        "customer_asset_band", "risk_tolerance", "customer_source",
+    ]
+    key_columns = [column for column in key_candidates if column in df.columns]
+    previous_month = latest - pd.DateOffset(months=1)
+    previous = df[
+        pd.to_datetime(df["month"]).dt.to_period("M").dt.to_timestamp() == previous_month
+    ].copy()
+    begin_vs_previous_end_delta = None
+    if key_columns and not previous.empty:
+        current_keys = current[key_columns].copy()
+        previous_keys = previous[key_columns].copy()
+        for column in key_columns:
+            current_keys[column] = current_keys[column].astype("string").fillna("<NULL>")
+            previous_keys[column] = previous_keys[column].astype("string").fillna("<NULL>")
+        current_keys = current_keys.astype(str)
+        previous_keys = previous_keys.astype(str)
+        current_keys_tuple = list(map(tuple, current_keys.to_numpy()))
+        previous_keys_tuple = list(map(tuple, previous_keys.to_numpy()))
+        current_unique = len(set(current_keys_tuple)) == len(current_keys_tuple)
+        previous_unique = len(set(previous_keys_tuple)) == len(previous_keys_tuple)
+        same_coverage = set(current_keys_tuple) == set(previous_keys_tuple)
+        previous_end = pd.to_numeric(previous["end_aum"], errors="coerce")
+        previous_complete = bool(previous_end.notna().all())
+        if current_unique and previous_unique and same_coverage and previous_complete:
+            prior_by_key = dict(zip(previous_keys_tuple, previous_end.astype(float).tolist()))
+            prior_matched = np.array([prior_by_key[key] for key in current_keys_tuple], dtype=float)
+            current_begin = pd.to_numeric(current["begin_aum"], errors="coerce").to_numpy(dtype=float)
+            begin_vs_previous_end_delta = float(np.sum(current_begin - prior_matched))
+
     return {
         "available": True, "missing_fields": [],
         "begin_aum": begin, "net_flow": flow,
@@ -342,8 +377,11 @@ def aum_bridge_reconciliation(df: pd.DataFrame) -> dict:
         "observed_end_aum": observed,
         "reconciled_end_aum": reconciled,
         "difference": observed - reconciled,
+        "begin_vs_previous_end_delta": begin_vs_previous_end_delta,
         "complete_rows": int(complete_mask.sum()),
         "latest_month": latest,
+        "previous_month": previous_month,
+        "comparison_key_columns": key_columns,
     }
 
 def scenario_reference(df: pd.DataFrame) -> dict:
