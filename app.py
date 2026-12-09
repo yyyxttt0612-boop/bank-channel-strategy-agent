@@ -2589,15 +2589,19 @@ with tab_strategy:
         ),
         "source_url": st.column_config.TextColumn("来源链接", width="medium"),
     }
-    edited_signals = signal_data.copy()
+    impact_columns = [column for column in SIGNAL_COLUMNS if column.endswith("_pp")]
     with st.expander("外部信号事实表｜7个核心字段", expanded=False):
+        st.caption("可在此新增或删除信号行；下方量化参数会按行顺序跟随。")
         primary_edited = st.data_editor(
             signal_data[primary_signal_columns],
-            column_config=signal_config, num_rows="fixed",
+            column_config=signal_config, num_rows="dynamic",
             use_container_width=True, hide_index=True, key="external_signal_editor",
         )
-    edited_signals[primary_signal_columns] = primary_edited[primary_signal_columns]
-    impact_columns = [column for column in SIGNAL_COLUMNS if column.endswith("_pp")]
+    # Preserve original impact values for existing row indices and initialize newly
+    # appended signal rows to zero assumptions before displaying the parameter editor.
+    impact_input = signal_data[impact_columns].reindex(primary_edited.index).copy()
+    impact_input = impact_input.reset_index(drop=True)
+    impact_input = impact_input.fillna(0.0)
     impact_config = {
         column: st.column_config.NumberColumn(
             column, width="small",
@@ -2608,10 +2612,12 @@ with tab_strategy:
     }
     with st.expander("外部影响量化参数｜谨慎 / 基准 / 乐观", expanded=False):
         impacts_edited = st.data_editor(
-            signal_data[impact_columns], column_config=impact_config,
+            impact_input, column_config=impact_config,
             num_rows="fixed", use_container_width=True, hide_index=True,
             key="external_signal_impacts_editor",
         )
+    edited_signals = primary_edited.reset_index(drop=True).copy()
+    impacts_edited = impacts_edited.reset_index(drop=True)
     edited_signals[impact_columns] = impacts_edited[impact_columns]
     signal_template_bytes = SIGNAL_TEMPLATE.to_csv(index=False).encode("utf-8-sig")
     st.download_button(
