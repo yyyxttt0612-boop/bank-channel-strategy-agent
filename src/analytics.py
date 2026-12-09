@@ -218,7 +218,7 @@ def exclude_incomplete_month(
 def duplicate_key_diagnostics(df: pd.DataFrame) -> dict:
     """Check likely business-grain duplicates without collapsing customer-segment rows."""
     candidates = [
-        "date", "bank_id", "bank", "province", "branch_id", "branch",
+        "date", "transaction_id", "bank_id", "bank", "province", "branch_id", "branch",
         "product_id", "product", "customer_segment", "customer_age_band",
         "customer_asset_band", "risk_tolerance", "customer_source",
     ]
