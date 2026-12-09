@@ -125,6 +125,13 @@ st.markdown(
       .judgment-summary { color: #27384b; font-size: 14px; line-height: 1.7; min-height: 52px; }
       .judgment-evidence { color: #6c7785; font-size: 12px; line-height: 1.6; margin-top: 10px; }
       .meta-strip { font-size: 12px; color: #526172; line-height: 1.6; }
+      .tab-anchor-nav {
+        position: sticky; top: 3.4rem; z-index: 20; display: flex; flex-wrap: wrap;
+        gap: 6px 14px; padding: 8px 10px; margin: 4px 0 14px;
+        background: rgba(255,255,255,0.96); border: 1px solid #dfe4ea; border-radius: 6px;
+      }
+      .tab-anchor-nav a { color: #1f3a5f; font-size: 12px; text-decoration: none; }
+      .tab-anchor-nav a:hover { text-decoration: underline; }
       .subtle-card {
         background: white; border: 1px solid #dfe4ea; border-radius: 8px;
         padding: 12px 14px; min-height: 94px;
@@ -251,6 +258,21 @@ def render_kpi_cards(data: pd.DataFrame, summary: dict) -> None:
                     key=f"kpi_sparkline_{row_index}_{offset}",
                 )
     st.caption(f"趋势按当前筛选范围汇总，最多展示最近12个完整月度期间；统计截至 {latest_month:%Y-%m}。")
+
+
+def render_section_nav(prefix: str, items: list[tuple[str, str]]) -> None:
+    links = "".join(
+        f'<a href="#{html.escape(prefix)}-{html.escape(anchor)}">{html.escape(label)}</a>'
+        for anchor, label in items
+    )
+    st.markdown(f'<nav class="tab-anchor-nav">{links}</nav>', unsafe_allow_html=True)
+
+
+def render_section_anchor(prefix: str, anchor: str) -> None:
+    st.markdown(
+        f'<div id="{html.escape(prefix)}-{html.escape(anchor)}"></div>',
+        unsafe_allow_html=True,
+    )
 
 
 def render_judgment_card(
