@@ -522,8 +522,10 @@ def create_labels(df: pd.DataFrame, dimension: str = "province") -> pd.DataFrame
 
     if dimension in CUSTOMER_DIMENSIONS:
         customer = customer_segment_performance(df, dimension)
-        if not customer.empty and "customer_count" in customer.columns:
-            perf = perf.merge(customer[[dimension, "customer_count"]], on=dimension, how="left")
+        if not customer.empty:
+            customer_columns = [c for c in CUSTOMER_COUNT_COLUMNS if c in customer.columns]
+            if customer_columns:
+                perf = perf.merge(customer[[dimension, *customer_columns]], on=dimension, how="left")
 
     return perf.sort_values("sales_amount", ascending=False).reset_index(drop=True)
 

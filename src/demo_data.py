@@ -87,4 +87,10 @@ def make_demo_data(months: int = 36, seed: int = 17) -> pd.DataFrame:
                                 "end_aum": round(aum * share, 2),
                                 "data_status": "SYNTHETIC_DEMO",
                             })
-    return pd.DataFrame(rows)
+    frame = pd.DataFrame(rows)
+    if not frame.empty:
+        segment_keys = ["month", "bank", "province", "branch", "customer_segment"]
+        frame["customer_asset_aum"] = frame.groupby(
+            segment_keys, dropna=False
+        )["end_aum"].transform("sum")
+    return frame

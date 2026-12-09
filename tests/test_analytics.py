@@ -129,14 +129,24 @@ def test_opportunity_levers_are_specific_and_include_gating_conditions():
     clean = clean_demo()
     levers = opportunity_levers(clean, "bank")
     assert {"发力方向", "经营依据", "具体动作", "核心监控指标", "前置条件"}.issubset(levers.columns)
-    assert {"客群深耕（待补数据）", "渠道扩展与网点提效", "优化产品结构",
+    assert {"客群深耕", "渠道扩展与网点提效", "优化产品结构",
             "提升留存与保有质量", "复制已验证增长"}.issubset(set(levers["发力方向"]))
     assert levers["前置条件"].notna().all()
+    without_customer = clean.drop(columns=[
+        "customer_segment", "customer_age_band", "customer_asset_band",
+        "risk_tolerance", "customer_source",
+    ])
+    fallback_levers = opportunity_levers(without_customer, "bank")
+    assert "客群深耕（待补数据）" in set(fallback_levers["发力方向"])
 
 
 def test_management_watchlist_prioritizes_attention_gaps():
     clean = clean_demo()
-    watch = management_watchlist(clean)
+    without_customer = clean.drop(columns=[
+        "customer_segment", "customer_age_band", "customer_asset_band",
+        "risk_tolerance", "customer_source",
+    ])
+    watch = management_watchlist(without_customer)
     assert {"优先级", "关注事项", "管理动作", "下期监控指标"}.issubset(watch.columns)
     assert "客群数据缺口" in set(watch["关注事项"])
     assert "资源投入产出不可衡量" in set(watch["关注事项"])
