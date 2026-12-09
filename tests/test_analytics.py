@@ -1,6 +1,6 @@
 import pandas as pd
 import pytest
-from src.analytics import create_labels, grouped_performance, kpi_summary, opportunity_table, scenario_projection
+from src.analytics import create_labels, grouped_performance, kpi_summary, opportunity_table, organization_performance, scenario_projection
 from src.data_io import validate_and_clean
 from src.demo_data import make_demo_data
 
@@ -25,6 +25,16 @@ def test_kpi_summary_handles_product_column_name():
     assert summary["products"] == 6
     product_performance = grouped_performance(clean, "product")
     assert len(product_performance) == clean["product"].nunique()
+
+def test_organization_hierarchy_keeps_branch_parent_context():
+    clean = clean_demo()
+    hierarchy = organization_performance(clean)
+    expected_paths = clean[["bank", "province", "branch"]].drop_duplicates().shape[0]
+    assert len(hierarchy) == expected_paths
+    assert kpi_summary(clean)["branches"] == expected_paths
+    assert hierarchy["sales_amount"].sum() == pytest.approx(clean["sales_amount"].sum())
+    # Demo bank regions overlap, so the same branch label occurs under different head offices.
+    assert clean["branch"].nunique() < expected_paths
 
 def test_performance_and_labels():
     clean = clean_demo()
