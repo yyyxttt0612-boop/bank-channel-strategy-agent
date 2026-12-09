@@ -913,6 +913,11 @@ with tab_history:
         '<div class="section-note">同一窗口查看整体经营趋势、总行贡献、产品结构，并向下钻取总行、省份和分支行。</div>',
         unsafe_allow_html=True,
     )
+    render_section_nav("history", [
+        ("summary", "本页要点"), ("trend", "趋势"),
+        ("structure", "结构"), ("details", "组织明细"),
+    ])
+    render_section_anchor("history", "summary")
     history_management = management_metrics(df)
     if history_management:
         summary_cols = st.columns(6)
@@ -940,6 +945,7 @@ with tab_history:
          "最新月销售同比下降", "最新月销售环比下降"],
         "本期先处理的经营风险",
     )
+    render_section_anchor("history", "trend")
     trend = monthly_trend(df)
     if not trend.empty:
         st.markdown("#### 月度趋势｜销售额与净流入分图展示")
@@ -1001,6 +1007,7 @@ with tab_history:
         compact_dataframe(display_comparison_table(selected_compare), use_container_width=True, hide_index=True)
         st.caption("所选期间与紧邻的同长度期间、去年同一日历期间比较；保有比较使用各比较期末可获得的最新快照。")
 
+    render_section_anchor("history", "structure")
     left, right = st.columns([1.15, 1])
     with left:
         st.markdown("#### 总行销售贡献")
@@ -1033,6 +1040,7 @@ with tab_history:
             type_fig.update_layout(height=330, margin=dict(t=10, l=10, r=10, b=10), showlegend=False)
             st.plotly_chart(type_fig, use_container_width=True)
 
+    render_section_anchor("history", "details")
     st.divider()
     st.subheader("组织层级下钻")
     st.markdown(
@@ -1164,6 +1172,11 @@ with tab_product:
         '<div class="section-note">回答三个经营问题：各合作总行当前卖了哪些产品类型、哪些组合贡献规模且资金质量较好、哪些组合值得进一步试点验证。当前数据只能识别已发生业务的经营表现线索，不能直接判断客户需求、产品适当性或真实市场潜力。</div>',
         unsafe_allow_html=True,
     )
+    render_section_nav("product", [
+        ("combination", "组合结论"), ("products", "产品表现"),
+        ("structure", "结构"), ("limits", "口径边界"),
+    ])
+    render_section_anchor("product", "combination")
     product_scope_col, product_dimension_col = st.columns([1, 1])
     with product_scope_col:
         product_bank_options = ["全部总行", *sorted(df["bank"].dropna().astype(str).unique().tolist())]
@@ -1232,6 +1245,7 @@ with tab_product:
     else:
         st.info("当前筛选范围缺少产品类型、总行或经营指标字段，暂时无法形成产品 × 渠道组合分析。")
 
+    render_section_anchor("product", "products")
     st.markdown("#### 单一产品 / 产品类型表现")
     dimension = "product_type" if product_dimension == "产品类型" else "product"
     product_perf = grouped_performance(product_data, dimension)
@@ -1257,6 +1271,7 @@ with tab_product:
         with st.expander("查看产品经营明细"):
             compact_dataframe(display_performance_table(product_perf), use_container_width=True, hide_index=True)
 
+    render_section_anchor("product", "structure")
     st.markdown("#### 总行内产品类型销售结构")
     st.caption("下图显示各合作总行内部的产品类型销售占比，便于看出产品组合是否过度集中；它不是产品适配度评分。")
     cross = product_data.pivot_table(
@@ -1277,6 +1292,7 @@ with tab_product:
         )
         st.plotly_chart(heat, use_container_width=True)
 
+    render_section_anchor("product", "limits")
     with st.expander("为什么这里不直接给出“产品与渠道适配度”结论？"):
         st.write(
             "真正的适配度需要同时知道银行已准入 / 可售的产品清单、有效可售网点、"
@@ -1295,6 +1311,10 @@ with tab_profile:
         '<div class="section-note">从机构、产品和客群三个视角形成经营画像；标签展示规则、相对位置和触发依据，不将客群销售份额误认为客户渗透率。</div>',
         unsafe_allow_html=True,
     )
+    render_section_nav("profile", [
+        ("summary", "本页要点"), ("features", "经营特征"),
+        ("customers", "客群"), ("rules", "口径规则"),
+    ])
     render_management_alerts(
         df,
         ["客群数据缺口", "客群规模口径不完整", "客群资产口径不完整"],
@@ -1325,6 +1345,7 @@ with tab_profile:
         selected_profile = st.selectbox("选择观察对象", profile_names, key="profile_entity")
         profile = profiles[profiles[profile_dimension].astype(str) == selected_profile].iloc[0]
 
+        render_section_anchor("profile", "summary")
         st.markdown(f"### {html.escape(selected_profile)}")
         meta = st.columns(4)
         meta[0].metric("累计销售额", money(profile.sales_amount))
@@ -1367,6 +1388,7 @@ with tab_profile:
             else:
                 customer_metrics[3].metric("客群资产保有", "未提供")
 
+        render_section_anchor("profile", "features")
         radar_col, category_col = st.columns([0.95, 1.25])
         with radar_col:
             radar_score_columns = [
@@ -1452,6 +1474,7 @@ with tab_profile:
                 st.markdown(profile_tag_html(value, risk=is_risk), unsafe_allow_html=True)
                 st.markdown("")
 
+        render_section_anchor("profile", "customers")
         if profile_dimension in {
             "customer_segment", "customer_age_band", "customer_asset_band",
             "risk_tolerance", "customer_source",
@@ -1478,6 +1501,7 @@ with tab_profile:
                     st.warning("当前只有带客群标签的销售记录，没有客户人数快照。下表只能解释客群销售贡献，不能解释客户人数占比、渗透率或客群空间。")
                 compact_dataframe(customer_table, use_container_width=True, hide_index=True)
 
+        render_section_anchor("profile", "rules")
         with st.expander("画像规则、数据依据与边界"):
             st.write("- 规模贡献：累计销售额和销售贡献占比的同组相对位置。")
             st.write("- 增长动能：最近12个月销售额与此前12个月比较；前期样本不足时不计算增长。")
