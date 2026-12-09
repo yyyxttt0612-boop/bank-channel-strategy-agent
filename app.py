@@ -268,6 +268,51 @@ def render_judgment_card(
     )
 
 
+def scenario_interval_figure(
+    projection: pd.DataFrame, value_column: str, volatility: float, axis_title: str
+) -> go.Figure:
+    pivot = projection.pivot(index="year", columns="scenario", values=value_column).sort_index()
+    years = pivot.index.tolist()
+    base = pivot["基准"].astype(float)
+    spread = base.abs() * max(float(volatility), 0.01) * np.sqrt(np.arange(1, len(base) + 1))
+    upper = base + spread
+    lower = base - spread
+    scale_factor = 100_000_000.0
+
+    fig = go.Figure()
+    fig.add_trace(go.Scatter(
+        x=years, y=(upper / scale_factor).tolist(), mode="lines",
+        line=dict(width=0), showlegend=False, hoverinfo="skip",
+    ))
+    fig.add_trace(go.Scatter(
+        x=years, y=(lower / scale_factor).tolist(), mode="lines",
+        line=dict(width=0), fill="tonexty",
+        fillcolor="rgba(31,58,95,0.10)",
+        name="基准路径历史波动带（±1σ）",
+        hoverinfo="skip",
+    ))
+    for scenario, name, color, dash in [
+        ("谨慎", "谨慎｜虚线", "#9aa9ba", "dash"),
+        ("基准", "基准｜实线", COLOR_SCALE, "solid"),
+        ("乐观", "乐观｜点划线", "#5f82a8", "dashdot"),
+    ]:
+        fig.add_trace(go.Scatter(
+            x=years, y=(pivot[scenario] / scale_factor).tolist(),
+            mode="lines+markers", name=name,
+            line=dict(color=color, width=2.5, dash=dash),
+            marker=dict(size=7),
+            hovertemplate=f"第%{{x}}年<br>{axis_title} %{{y:.2f}} 亿元<extra>{scenario}</extra>",
+        ))
+    fig.update_layout(
+        height=340, margin=dict(t=22, l=60, r=15, b=35),
+        xaxis_title="未来年份", yaxis_title=axis_title,
+        legend=dict(orientation="h", y=1.12, x=0),
+        paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
+        font=dict(size=12, color="#334155"),
+    )
+    return fig
+
+
 def filter_scope(
     data: pd.DataFrame,
     bank: str | None = None,
