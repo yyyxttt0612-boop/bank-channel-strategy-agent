@@ -126,15 +126,19 @@ st.markdown(
       .kpi-change { color: #596778; font-size: 12px; line-height: 1.45; min-height: 34px; }
       .judgment-card {
         background: #fff; border: 1px solid #dfe4ea; border-top: 3px solid #1f3a5f;
-        border-radius: 8px; padding: 14px 15px; min-height: 230px; height: 100%;
-        box-sizing: border-box; min-width: 0;
+        border-radius: 8px; padding: 14px 15px; min-height: 260px; height: 100%;
+        box-sizing: border-box; min-width: 0; display: flex; flex-direction: column;
       }
       .judgment-card.quality { border-top-color: #2e7d6f; }
       .judgment-card.warning { border-top-color: #a05a12; }
       .judgment-title { color: #526172; font-size: 12px; font-weight: 700; }
-      .judgment-primary { color: #1f3a5f; font-size: 22px; font-weight: 700; line-height: 1.3; margin: 10px 0; }
+      .judgment-primary { display:flex; flex-direction:column; align-items:flex-start; gap:1px; margin:10px 0; }
+      .judgment-value { color:#1f3a5f; font-size:22px; font-weight:700; line-height:1.25; }
+      .judgment-unit { color:#667486; font-size:12px; font-weight:500; line-height:1.4; }
       .judgment-summary { color: #27384b; font-size: 14px; line-height: 1.7; min-height: 52px; }
-      .judgment-evidence { color: #6c7785; font-size: 12px; line-height: 1.6; margin-top: 10px; }
+      .judgment-evidence { color: #6c7785; font-size: 12px; line-height: 1.6; margin-top: auto; padding-top:10px; }
+      .demo-watermark-strip { height:5px; background:#b56b24; border-radius:3px; margin:6px 0 10px; }
+      .demo-watermark-label { color:#8b581f; font-size:11px; font-weight:700; letter-spacing:.05em; margin:0 0 8px; }
       .meta-strip { font-size: 12px; color: #526172; line-height: 1.6; }
       .tab-anchor-nav {
         position: sticky; top: 3.4rem; z-index: 20; display: flex; flex-wrap: wrap;
@@ -163,13 +167,9 @@ SIGNAL_TEMPLATE = pd.DataFrame(columns=SIGNAL_COLUMNS)
 
 
 def money(value: float) -> str:
-    """Format all currency values as either 亿元 or 万元; negatives use accounting brackets."""
+    """统一金额展示：万元、1位小数；负数使用会计括号。"""
     number = 0.0 if value is None or pd.isna(value) else float(value)
-    absolute = abs(number)
-    if absolute >= 100_000_000:
-        formatted = f"{absolute / 100_000_000:,.2f} 亿元"
-    else:
-        formatted = f"{absolute / 10_000:,.3f} 万元"
+    formatted = f"{abs(number) / 10_000:,.1f} 万元"
     return f"({formatted})" if number < 0 else formatted
 
 
@@ -262,7 +262,7 @@ def render_kpi_cards(data: pd.DataFrame, summary: dict) -> None:
                 st.markdown(f'<div class="kpi-label">{html.escape(label)}</div>', unsafe_allow_html=True)
                 st.markdown(f'<div class="kpi-value">{html.escape(value)}</div>', unsafe_allow_html=True)
                 st.markdown(f'<div class="kpi-change">{html.escape(change)}</div>', unsafe_allow_html=True)
-                st.plotly_chart(
+                render_plotly_chart(
                     _sparkline_figure(series, color),
                     use_container_width=True,
                     config={"displayModeBar": False, "staticPlot": True},
@@ -532,13 +532,18 @@ def build_monthly_onepager_pdf(
 def render_judgment_card(
     column, title: str, primary: str, summary: str, evidence: str, variant: str = "scale"
 ) -> None:
-    safe = [html.escape(str(value)) for value in [title, primary, summary, evidence]]
+    match = __import__("re").match(r"^([+\-]?[\d.,]+%?)\s+(.+)$", str(primary))
+    if match:
+        value_html = f'<div class="judgment-value">{html.escape(match.group(1))}</div><div class="judgment-unit">{html.escape(match.group(2))}</div>'
+    else:
+        value_html = f'<div class="judgment-value">{html.escape(str(primary))}</div>'
+    safe = [html.escape(str(value)) for value in [title, summary, evidence]]
     column.markdown(
         f'<div class="judgment-card {variant}">'
         f'<div class="judgment-title">{safe[0]}</div>'
-        f'<div class="judgment-primary">{safe[1]}</div>'
-        f'<div class="judgment-summary">{safe[2]}</div>'
-        f'<div class="judgment-evidence">{safe[3]}</div>'
+        f'<div class="judgment-primary">{value_html}</div>'
+        f'<div class="judgment-summary">{safe[1]}</div>'
+        f'<div class="judgment-evidence">{safe[2]}</div>'
         '</div>',
         unsafe_allow_html=True,
     )
@@ -558,14 +563,13 @@ def scenario_interval_figure(
     fig = go.Figure()
     fig.add_trace(go.Scatter(
         x=years, y=(upper / scale_factor).tolist(), mode="lines",
-        line=dict(width=0), showlegend=False, hoverinfo="skip",
+        line=dict(color="#9aa9ba", width=1.4, dash="dot"),
+        name="基准上沿（+1σ）", hoverinfo="skip",
     ))
     fig.add_trace(go.Scatter(
         x=years, y=(lower / scale_factor).tolist(), mode="lines",
-        line=dict(width=0), fill="tonexty",
-        fillcolor="rgba(31,58,95,0.10)",
-        name="基准路径历史波动带（±1σ）",
-        hoverinfo="skip",
+        line=dict(color="#9aa9ba", width=1.4, dash="dot"),
+        name="基准下沿（-1σ）", hoverinfo="skip",
     ))
     for scenario, name, color, dash in [
         ("谨慎", "谨慎｜虚线", "#9aa9ba", "dash"),
@@ -580,11 +584,17 @@ def scenario_interval_figure(
             hovertemplate=f"第%{{x}}年<br>{axis_title} %{{y:.2f}} 亿元<extra>{scenario}</extra>",
         ))
     fig.update_layout(
-        height=340, margin=dict(t=22, l=60, r=15, b=35),
-        xaxis_title="未来年份", yaxis_title=axis_title,
-        legend=dict(orientation="h", y=1.12, x=0),
+        height=340, margin=dict(t=42, l=45, r=15, b=35),
+        xaxis=dict(tickmode="array", tickvals=years, ticktext=[f"第{int(year)}年" for year in years]),
+        yaxis_title="",
+        legend=dict(orientation="h", y=1.18, x=0),
         paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
         font=dict(size=12, color="#334155"),
+    )
+    fig.add_annotation(
+        x=0, y=1.12, xref="paper", yref="paper", text=html.escape(axis_title),
+        showarrow=False, xanchor="left", yanchor="bottom",
+        font=dict(size=12, color="#526172"),
     )
     return fig
 
@@ -606,6 +616,19 @@ def compact_dataframe(data, primary_columns: list[str] | None = None, **kwargs) 
         config.setdefault(column, None)
     kwargs.setdefault("column_order", [*visible, *hidden])
     st.dataframe(data, column_config=config, **kwargs)
+
+
+def render_plotly_chart(figure, *args, **kwargs):
+    """Render charts with a visible demo watermark on every plotted figure."""
+    if st.session_state.get("_demo_data_active", False):
+        figure.add_annotation(
+            x=1, y=0, xref="paper", yref="paper", text="演示数据",
+            showarrow=False, xanchor="right", yanchor="bottom",
+            font=dict(size=10, color="#8b581f"),
+            bgcolor="rgba(255,255,255,0.82)", bordercolor="#d9c49f",
+            borderwidth=0.5, borderpad=2,
+        )
+    return st.plotly_chart(figure, *args, **kwargs)
 
 
 def filter_scope(
@@ -859,8 +882,8 @@ if df_raw.empty:
 
 with st.sidebar.expander("数据更新责任与排期", expanded=False):
     data_owner = st.text_input(
-        "数据负责人 / 部门", value="",
-        placeholder="待指定，例如：渠道运营 / 张某",
+        "数据负责人 / 岗位", value="渠道运营岗",
+        placeholder="例如：渠道运营岗 / 数据运营岗",
         key="data_owner_input",
     )
     next_update_date = st.date_input(
@@ -883,7 +906,18 @@ else:
     df = df_raw.copy()
 
 bank_list = sorted(df["bank"].dropna().astype(str).unique().tolist())
-selected_bank_global = st.sidebar.selectbox("总行范围", ["全部总行", *bank_list])
+role_view = st.sidebar.radio(
+    "角色工作视图", ["领导驾驶舱", "渠道经理", "数据管理员"],
+    key="role_view_mode",
+    help="仅用于页面入口与数据范围快捷选择，不等同企业身份认证或权限隔离。",
+)
+if role_view == "渠道经理":
+    manager_bank = st.sidebar.selectbox(
+        "我负责的总行范围", bank_list, key="manager_bank_scope"
+    ) if bank_list else None
+    selected_bank_global = manager_bank if manager_bank else "全部总行"
+else:
+    selected_bank_global = st.sidebar.selectbox("总行范围", ["全部总行", *bank_list])
 # Reset nested organization selectors whenever the global date/bank scope changes.
 global_scope_signature = (str(date_range), selected_bank_global)
 if st.session_state.get("_global_scope_signature") != global_scope_signature:
@@ -897,6 +931,8 @@ if df.empty:
     st.warning("当前筛选条件下没有记录，请扩大统计期间或调整总行范围。")
     st.stop()
 
+is_demo_data = "虚构演示数据" in data_source_label
+st.session_state["_demo_data_active"] = bool(is_demo_data)
 st.markdown(
     """
     <div class="hero">
@@ -907,6 +943,17 @@ st.markdown(
     """,
     unsafe_allow_html=True,
 )
+if is_demo_data:
+    st.markdown(
+        '<div class="demo-watermark-strip"></div><div class="demo-watermark-label">演示数据｜仅用于功能演示，非真实银行经营数据</div>',
+        unsafe_allow_html=True,
+    )
+if role_view == "渠道经理":
+    st.caption("渠道经理视图：所有页面指标和机会清单均限定在当前选择的负责总行范围。")
+elif role_view == "数据管理员":
+    st.caption("数据管理员视图：数据质量与接入、字段模板和口径字典置于首位。")
+else:
+    st.caption("领导驾驶舱：默认进入经营总览，集中查看结论、核心指标和待决策事项。")
 source_col, period_col, rows_col, cutoff_col, update_col = st.columns([1.55, 1.15, 0.75, 1.55, 1.5])
 source_col.caption(f"当前数据：{data_source_label}")
 period_col.caption(f"分析期间：{df['month'].min():%Y-%m} 至 {df['month'].max():%Y-%m}")
@@ -937,10 +984,10 @@ else:
         "最新月份已按完整月规则校验"
     )
 next_update_label = next_update_date.strftime("%Y-%m-%d") if next_update_date else "待排期"
-owner_label = data_owner.strip() if data_owner and data_owner.strip() else "待指定"
+owner_label = data_owner.strip() if data_owner and data_owner.strip() else "渠道运营岗"
 update_col.markdown(
     f'<div class="meta-strip">下次更新：{html.escape(next_update_label)}<br>'
-    f'数据负责人：{html.escape(owner_label)}</div>',
+    f'数据负责人：{html.escape(owner_label)}<br>更新节奏：每月5日前</div>',
     unsafe_allow_html=True,
 )
 
@@ -988,9 +1035,16 @@ if home_metrics:
         latest_change_text = "｜".join(change_parts)
 
 bridge_evidence = (
-    f"保有桥接差额 {money(bridge['difference'])}；期末保有按期初 + 净流入 + 投资损益 + 其他调整勾稽。"
-    if bridge["available"]
-    else "缺少期初保有 / 投资损益 / 其他调整字段，暂不能解释保有变化。"
+    (
+        f"较上期期末 {money(bridge['begin_vs_previous_end_delta'])}；"
+        "期初保有与上期期末保有按组织 / 产品路径逐项匹配。"
+    )
+    if bridge["available"] and bridge.get("begin_vs_previous_end_delta") is not None
+    else (
+        "保有桥接字段齐备，但缺少可一一匹配的上期期末保有，无法比较期初差额。"
+        if bridge["available"] else
+        "缺少期初保有 / 投资损益 / 其他调整字段，暂不能解释保有变化。"
+    )
 )
 summary_cols = st.columns(3)
 render_judgment_card(
@@ -1044,7 +1098,7 @@ render_judgment_card(
 bank_count = int(df["bank"].nunique())
 branch_count = int(len(branch_summary))
 if home_metrics and home_metrics["bank_concentration_informative"]:
-    channel_primary = f"总行 HHI {home_metrics['bank_hhi']:.2f}"
+    channel_primary = f"{home_metrics['bank_hhi']:.2f} HHI"
     channel_summary = (
         f"当前覆盖 {bank_count} 家总行、{branch_count} 家有销售分支机构；"
         f"最大一家总行贡献 {home_metrics['top_bank_share']:.1%}。"
@@ -1237,41 +1291,49 @@ with tab_history:
         trend_plot["sales_yi"] = trend_plot["sales_amount"] / 100_000_000
         trend_plot["net_flow_yi"] = trend_plot["net_flow"] / 100_000_000
         fig = make_subplots(
-            rows=2, cols=1, shared_xaxes=True, vertical_spacing=0.08,
-            row_heights=[0.66, 0.34],
-            subplot_titles=("销售额（亿元）", "净流入（亿元）"),
+            rows=2, cols=1, shared_xaxes=True, vertical_spacing=0.10,
+            row_heights=[0.5, 0.5],
+            subplot_titles=("销售额趋势｜亿元", "净流入趋势｜亿元"),
         )
         fig.add_trace(
-            go.Bar(
+            go.Scatter(
                 x=trend_plot["month"], y=trend_plot["sales_yi"], name="销售额",
-                marker_color=COLOR_SCALE,
+                mode="lines+markers",
+                line=dict(color=COLOR_SCALE, width=2.4),
+                marker=dict(size=4, color=COLOR_SCALE),
                 hovertemplate="%{x|%Y-%m}<br>销售额 %{y:.2f} 亿元<extra></extra>",
             ),
             row=1, col=1,
         )
+        latest_net = trend_plot.iloc[-1]
         fig.add_trace(
             go.Scatter(
                 x=trend_plot["month"], y=trend_plot["net_flow_yi"],
-                name="净流入", mode="lines+markers+text",
+                name="净流入", mode="lines+markers",
                 line=dict(color=COLOR_QUALITY, width=2.5),
-                marker=dict(size=6, color=COLOR_QUALITY),
-                text=[f"{value:.2f}" for value in trend_plot["net_flow_yi"]],
-                textposition="top center", textfont=dict(size=10, color=COLOR_QUALITY),
+                marker=dict(size=5, color=COLOR_QUALITY),
                 hovertemplate="%{x|%Y-%m}<br>净流入 %{y:.2f} 亿元<extra></extra>",
             ),
             row=2, col=1,
         )
+        fig.add_annotation(
+            x=latest_net["month"], y=latest_net["net_flow_yi"],
+            text=f"最新 {latest_net['net_flow_yi']:.2f}",
+            showarrow=True, arrowhead=2, ax=-28, ay=-24,
+            font=dict(size=10, color=COLOR_QUALITY),
+            row=2, col=1,
+        )
         fig.add_hline(y=0, line_dash="dot", line_color=COLOR_BASELINE, row=2, col=1)
-        fig.update_yaxes(title_text="销售额（亿元）", row=1, col=1, zeroline=False)
-        fig.update_yaxes(title_text="净流入（亿元）", row=2, col=1, zeroline=False)
-        fig.update_xaxes(title_text="月份", tickformat="%Y-%m", row=2, col=1)
+        fig.update_yaxes(title_text="", row=1, col=1, zeroline=False)
+        fig.update_yaxes(title_text="", row=2, col=1, zeroline=False)
+        fig.update_xaxes(title_text="", tickformat="%Y-%m", row=2, col=1)
         fig.update_layout(
-            height=480, margin=dict(t=48, l=55, r=15, b=36),
+            height=520, margin=dict(t=58, l=35, r=15, b=36),
             legend_title_text="", showlegend=False,
             paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
             font=dict(size=12, color="#334155"),
         )
-        st.plotly_chart(fig, use_container_width=True)
+        render_plotly_chart(fig, use_container_width=True)
 
     history_scope = df_raw.copy()
     if selected_bank_global != "全部总行":
@@ -1311,7 +1373,7 @@ with tab_history:
                 height=max(260, 55 * len(bank_perf)), margin=dict(t=10, l=10, r=65, b=10),
                 coloraxis_showscale=False, paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
             )
-            st.plotly_chart(bank_fig, use_container_width=True)
+            render_plotly_chart(bank_fig, use_container_width=True)
     with right:
         st.markdown("#### 产品类型销售结构")
         type_mix = df.groupby("product_type", as_index=False)["sales_amount"].sum()
@@ -1323,7 +1385,7 @@ with tab_history:
             )
             type_fig.update_traces(textposition="inside", textinfo="label+percent")
             type_fig.update_layout(height=330, margin=dict(t=10, l=10, r=10, b=10), showlegend=False)
-            st.plotly_chart(type_fig, use_container_width=True)
+            render_plotly_chart(type_fig, use_container_width=True)
 
     render_section_anchor("history", "details")
     st.divider()
@@ -1393,7 +1455,7 @@ with tab_history:
             st.markdown("#### 总行 → 省份 → 分支行贡献结构")
             tree_fig = make_tree_chart(org_data, "sales_amount")
             if tree_fig is not None:
-                st.plotly_chart(tree_fig, use_container_width=True)
+                render_plotly_chart(tree_fig, use_container_width=True)
             else:
                 st.info("当前筛选范围内没有可用于组织结构图的正销售额。")
         with rank_col:
@@ -1418,7 +1480,7 @@ with tab_history:
                     height=440, margin=dict(t=10, l=10, r=15, b=10),
                     coloraxis_showscale=False, paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
                 )
-                st.plotly_chart(bfig, use_container_width=True)
+                render_plotly_chart(bfig, use_container_width=True)
 
         with st.expander("查看当前组织范围的完整明细与下载"):
             branch_table = display_performance_table(
@@ -1442,7 +1504,7 @@ with tab_history:
                         product_mix, names="product_type", values="sales_yi", hole=0.5,
                         labels={"product_type": "产品类型", "sales_yi": "销售额（亿元）"},
                     )
-                    st.plotly_chart(mix_fig, use_container_width=True)
+                    render_plotly_chart(mix_fig, use_container_width=True)
             with c2:
                 branch_trend = monthly_trend(org_data)
                 branch_trend["sales_yi"] = branch_trend["sales_amount"] / 100_000_000
@@ -1451,7 +1513,7 @@ with tab_history:
                     color_discrete_sequence=[COLOR_SCALE],
                     labels={"month": "月份", "sales_yi": "销售额（亿元）"},
                 )
-                st.plotly_chart(branch_line, use_container_width=True)
+                render_plotly_chart(branch_line, use_container_width=True)
 
 with tab_product:
     st.subheader("产品 × 渠道经营表现")
@@ -1556,7 +1618,7 @@ with tab_product:
             height=max(330, 42 * len(product_perf)), margin=dict(t=10, l=10, r=10, b=10),
             coloraxis_showscale=False, paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
         )
-        st.plotly_chart(product_fig, use_container_width=True)
+        render_plotly_chart(product_fig, use_container_width=True)
         with st.expander("查看产品经营明细"):
             compact_dataframe(display_performance_table(product_perf), use_container_width=True, hide_index=True)
 
@@ -1579,7 +1641,7 @@ with tab_product:
             margin=dict(t=10, l=10, r=10, b=10),
             coloraxis_colorbar=dict(ticksuffix="%"),
         )
-        st.plotly_chart(heat, use_container_width=True)
+        render_plotly_chart(heat, use_container_width=True)
 
     render_section_anchor("product", "limits")
     with st.expander("为什么这里不直接给出“产品与渠道适配度”结论？"):
@@ -1721,7 +1783,7 @@ with tab_profile:
                     yaxis=dict(autorange="reversed"),
                     legend=dict(orientation="h", y=-0.15),
                 )
-                st.plotly_chart(radar_fig, use_container_width=True)
+                render_plotly_chart(radar_fig, use_container_width=True)
                 st.caption("样本少于5个对象时不使用雷达图；虚线为当前同组各项中位数。")
             else:
                 st.markdown(f"#### 经营特征雷达｜样本 n={peer_count}")
@@ -1745,7 +1807,7 @@ with tab_profile:
                     polar=dict(radialaxis=dict(visible=True, range=[0, 100])),
                     legend=dict(orientation="h", y=-0.12),
                 )
-                st.plotly_chart(radar_fig, use_container_width=True)
+                render_plotly_chart(radar_fig, use_container_width=True)
                 st.caption("雷达数值为当前同组0–100分位；实线为选中对象，虚线为组内中位线。")
 
         with category_col:
@@ -2024,7 +2086,7 @@ with tab_opportunity:
             height=max(330, 38 * len(top)), margin=dict(t=10, l=10, r=65, b=10),
             paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
         )
-        st.plotly_chart(opp_fig, use_container_width=True)
+        render_plotly_chart(opp_fig, use_container_width=True)
 
         render_section_anchor("opportunity", "actions")
         st.markdown("#### 选定对象｜查看完整动作依据与团队跟进")
@@ -2060,7 +2122,7 @@ with tab_opportunity:
                 labels={"分项得分": "同组分位得分", "评分因子": ""},
             )
             part_fig.update_layout(height=250, margin=dict(t=10, l=10, r=25, b=10))
-            st.plotly_chart(part_fig, use_container_width=True)
+            render_plotly_chart(part_fig, use_container_width=True)
             compact_dataframe(component_view, use_container_width=True, hide_index=True)
 
         entity_levers = levers[levers[opp_dimension].astype(str) == selected_opp_name].copy()
@@ -2486,16 +2548,16 @@ with tab_strategy:
         proj_fig = scenario_interval_figure(
             projection, "projected_net_flow", net_vol, "推演净流入额（亿元）"
         )
-        st.markdown("**净流入情景区间｜实线为基准，虚线为谨慎 / 乐观，浅色区域为基准路径 ±1 个历史波动标准差**")
-        st.plotly_chart(proj_fig, use_container_width=True)
+        st.markdown("**净流入情景路径｜实线为基准，虚线为谨慎 / 乐观，点线为基准上下各 1 个历史波动标准差**")
+        render_plotly_chart(proj_fig, use_container_width=True)
         sales_fig = scenario_interval_figure(
             projection, "projected_sales", sales_vol, "推演销售额（亿元）"
         )
-        st.markdown("**销售额情景区间｜同一色系区分情景线型**")
-        st.plotly_chart(sales_fig, use_container_width=True)
+        st.markdown("**销售额情景路径｜实线为基准，虚线为谨慎 / 乐观，点线为基准上下各 1 个历史波动标准差**")
+        render_plotly_chart(sales_fig, use_container_width=True)
         st.caption(
-            "浅色波动带按最近12个月月度环比变化标准差构造，是围绕基准算术路径的敏感性区间；"
-            "不是统计置信区间，也不是预测误差区间。"
+            "上下点线按最近12个月月度环比变化标准差构造，仅作为基准路径的敏感性边界；"
+            "不是置信区间、预测误差区间或概率覆盖范围。"
         )
         with st.expander("查看逐年推演、增长假设和外部调整拆解"):
             projection_view = projection.rename(columns={
