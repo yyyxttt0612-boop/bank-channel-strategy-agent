@@ -25,6 +25,7 @@ opportunity_table = channel_analytics.opportunity_table
 organization_performance = channel_analytics.organization_performance
 scenario_projection = channel_analytics.scenario_projection
 scenario_reference = channel_analytics.scenario_reference
+product_channel_fit = channel_analytics.product_channel_fit
 
 from src.data_io import validate_and_clean
 from src.demo_data import make_demo_data
@@ -221,6 +222,20 @@ def profile_tag_html(value: str, risk: bool = False) -> str:
     return " ".join(f'<span class="{css}">{html.escape(item)}</span>' for item in values)
 
 
+
+
+def render_management_alerts(data: pd.DataFrame, topics: list[str], title: str = "经营预警与管理提示") -> None:
+    """Show only the management signals relevant to the current analytical window."""
+    attention = management_watchlist(data)
+    if attention.empty:
+        return
+    relevant = attention[attention["关注事项"].isin(topics)].copy()
+    if relevant.empty:
+        st.caption("当前范围未触发本窗口的预设预警规则；未触发不代表没有潜在风险。")
+        return
+    st.markdown(f"#### {title}")
+    st.dataframe(relevant, use_container_width=True, hide_index=True)
+
 def load_signal_file(uploaded) -> pd.DataFrame:
     if uploaded is None:
         try:
@@ -308,7 +323,7 @@ st.markdown(
     <div class="hero">
       <div class="hero-kicker">BANK CHANNEL STRATEGY WORKBENCH</div>
       <div class="hero-title">银行渠道战略经营工作台</div>
-      <div class="hero-sub">历史经营诊断 · 动态画像 · 增长机会 · 外部环境驱动的战略情景</div>
+      <div class="hero-sub">历史经营诊断 · 产品渠道表现 · 动态画像 · 增长机会 · 战略情景</div>
     </div>
     """,
     unsafe_allow_html=True,
@@ -319,15 +334,16 @@ period_col.caption(f"分析期间：{df['month'].min():%Y-%m} 至 {df['month'].m
 rows_col.caption(f"有效记录：{len(df):,} 行")
 
 kpi = kpi_summary(df)
-k1, k2, k3, k4, k5 = st.columns(5)
+k1, k2, k3, k4, k5, k6 = st.columns(6)
 k1.metric("累计销售额", money(kpi["sales"]))
-k2.metric("累计净流入", money(kpi["net_flow"]))
-k3.metric("最新期末保有", money(kpi["aum"]))
-k4.metric("合作总行", f"{kpi['banks']:,} 家")
-k5.metric("分支机构路径", f"{kpi['branches']:,} 家")
+k2.metric("累计赎回额", money(kpi["redemption"]))
+k3.metric("累计净流入", money(kpi["net_flow"]))
+k4.metric("最新期末保有", money(kpi["aum"]))
+k5.metric("合作总行", f"{kpi['banks']:,} 家")
+k6.metric("活跃分支机构", f"{kpi['branches']:,} 家")
 
-tab_history, tab_product, tab_profile, tab_opportunity, tab_strategy, tab_management, tab_quality = st.tabs(
-    ["历史经营分析", "产品经营", "经营画像", "增长机会", "战略情景", "管理层关注", "数据质量"]
+tab_history, tab_product, tab_profile, tab_opportunity, tab_strategy, tab_quality = st.tabs(
+    ["历史经营分析", "产品 × 渠道", "经营画像", "增长机会", "战略情景", "数据质量"]
 )
 
 with tab_history:
@@ -335,6 +351,27 @@ with tab_history:
     st.markdown(
         '<div class="section-note">同一窗口查看整体经营趋势、总行贡献、产品结构，并向下钻取总行、省份和分支行。</div>',
         unsafe_allow_html=True,
+    )
+    history_management = management_metrics(df)
+    if history_management:
+        summary_cols = st.columns(6)
+        summary_cols[0].metric(
+            "最新月销售同比",
+            f"{history_management['latest_month_yoy']:+.1%}" if pd.notna(history_management["latest_month_yoy"]) else "样本不足",
+        )
+        summary_cols[1].metric(
+            "最新月销售环比",
+            f"{history_management['latest_month_mom']:+.1%}" if pd.notna(history_management["latest_month_mom"]) else "样本不足",
+        )
+        summary_cols[2].metric("前三家总行销售占比", f"{history_management['top3_bank_share']:.1%}")
+        summary_cols[3].metric("前三家分支行销售占比", f"{history_management['top3_branch_share']:.1%}")
+        summary_cols[4].metric("累计净流入率", f"{history_management['net_flow_rate']:.1%}")
+        summary_cols[5].metric("累计赎回率", f"{history_management['redemption_rate']:.1%}")
+    render_management_alerts(
+        df,
+        ["资金留存与赎回", "高赎回压力", "合作银行集中度", "分支行贡献集中",
+         "最新月销售同比下降", "最新月销售环比下降"],
+        "本期先处理的经营风险",
     )
     trend = monthly_trend(df)
     if not trend.empty:
@@ -516,14 +553,65 @@ with tab_history:
                 )
 
 with tab_product:
-    st.subheader("产品与渠道匹配表现")
-    p1, p2 = st.columns([1, 1])
-    with p1:
-        product_dimension = st.radio("观察维度", ["产品类型", "具体产品"], horizontal=True, key="product_view")
-    with p2:
+    st.subheader("产品 × 渠道经营表现")
+    st.markdown(
+        '<div class="section-note">回答三个经营问题：各合作总行当前卖了哪些产品类型、哪些组合贡献规模且资金质量较好、哪些组合值得进一步试点验证。当前数据只能识别已发生业务的经营表现线索，不能直接判断客户需求、产品适当性或真实市场潜力。</div>',
+        unsafe_allow_html=True,
+    )
+    product_scope_col, product_dimension_col = st.columns([1, 1])
+    with product_scope_col:
         product_bank_options = ["全部总行", *sorted(df["bank"].dropna().astype(str).unique().tolist())]
-        product_bank = st.selectbox("限定总行", product_bank_options, key="product_bank")
+        product_bank = st.selectbox("观察总行范围", product_bank_options, key="product_bank")
+    with product_dimension_col:
+        product_dimension = st.radio(
+            "产品分析粒度", ["产品类型", "具体产品"], horizontal=True, key="product_view"
+        )
     product_data = df if product_bank == "全部总行" else df[df["bank"].astype(str) == product_bank]
+
+    fit_signals = product_channel_fit(product_data)
+    if not fit_signals.empty:
+        st.markdown("#### 先看组合结论｜规模贡献 × 资金质量")
+        signal_cols = st.columns(4)
+        signal_cols[0].metric("观察组合数", f"{len(fit_signals):,}")
+        signal_cols[1].metric(
+            "核心经营组合", f"{int(fit_signals['operating_signal'].str.startswith('核心经营组合').sum()):,}"
+        )
+        signal_cols[2].metric(
+            "高贡献但净流入承压",
+            f"{int(fit_signals['operating_signal'].str.contains('净流入承压').sum()):,}",
+        )
+        signal_cols[3].metric(
+            "补充组合候选",
+            f"{int(fit_signals['operating_signal'].str.startswith('补充组合候选').sum()):,}",
+        )
+        fit_view = fit_signals[[
+            "bank", "product_type", "sales_amount", "sales_share_in_bank",
+            "net_flow_rate", "redemption_rate", "latest_aum", "active_branch_count",
+            "active_months", "operating_signal", "suggested_action",
+        ]].rename(columns={
+            "bank": "合作总行", "product_type": "产品类型",
+            "sales_amount": "累计销售额", "sales_share_in_bank": "本行销售占比",
+            "net_flow_rate": "组合净流入率", "redemption_rate": "组合赎回率",
+            "latest_aum": "最新期末保有", "active_branch_count": "有销售分支行数",
+            "active_months": "有销售月份数", "operating_signal": "经营信号",
+            "suggested_action": "建议核查动作",
+        })
+        for col in ["本行销售占比", "组合净流入率", "组合赎回率"]:
+            fit_view[col] = fit_view[col].map(
+                lambda value: f"{value:.1%}" if pd.notna(value) else "样本不足"
+            )
+        fit_view["累计销售额"] = fit_view["累计销售额"].map(money)
+        fit_view["最新期末保有"] = fit_view["最新期末保有"].map(money)
+        st.dataframe(fit_view, use_container_width=True, hide_index=True)
+        st.caption(
+            "判读规则是内部筛查线索：至少观察3个月；本行销售占比达到20%视作较高贡献；"
+            "占比不高但净流入率高于本行整体至少5个百分点时列为补充组合候选。"
+            "这些阈值需结合产品类型、季节性和本部门历史校准，不代表统一行业标准。"
+        )
+    else:
+        st.info("当前筛选范围缺少产品类型、总行或经营指标字段，暂时无法形成产品 × 渠道组合分析。")
+
+    st.markdown("#### 单一产品 / 产品类型表现")
     dimension = "product_type" if product_dimension == "产品类型" else "product"
     product_perf = grouped_performance(product_data, dimension)
     if not product_perf.empty:
@@ -541,22 +629,48 @@ with tab_product:
         with st.expander("查看产品经营明细"):
             st.dataframe(display_performance_table(product_perf), use_container_width=True, hide_index=True)
 
-    st.markdown("#### 总行 × 产品类型")
-    cross = product_data.pivot_table(index="bank", columns="product_type", values="sales_amount",
-                                     aggfunc="sum", fill_value=0)
+    st.markdown("#### 总行内产品类型销售结构")
+    st.caption("下图显示各合作总行内部的产品类型销售占比，便于看出产品组合是否过度集中；它不是产品适配度评分。")
+    cross = product_data.pivot_table(
+        index="bank", columns="product_type", values="sales_amount",
+        aggfunc="sum", fill_value=0,
+    )
     if not cross.empty:
+        cross_share = cross.div(cross.sum(axis=1).replace(0, np.nan), axis=0).fillna(0) * 100
         heat = px.imshow(
-            cross, aspect="auto", color_continuous_scale="Blues",
-            labels={"x": "产品类型", "y": "总行", "color": "销售额"},
+            cross_share, aspect="auto", color_continuous_scale="Blues",
+            labels={"x": "产品类型", "y": "合作总行", "color": "本行销售占比（%）"},
+            text_auto=".1f",
         )
-        heat.update_layout(height=max(250, 70 * len(cross)), margin=dict(t=10, l=10, r=10, b=10))
+        heat.update_layout(
+            height=max(250, 70 * len(cross_share)),
+            margin=dict(t=10, l=10, r=10, b=10),
+            coloraxis_colorbar=dict(ticksuffix="%"),
+        )
         st.plotly_chart(heat, use_container_width=True)
+
+    with st.expander("为什么这里不直接给出“产品与渠道适配度”结论？"):
+        st.write(
+            "真正的适配度需要同时知道银行已准入 / 可售的产品清单、有效可售网点、"
+            "可触达客户的资产与风险偏好、客户需求、产品业绩竞争力及适当性约束。"
+            "仅凭销售额、赎回额和净流入，只能观察已发生组合的经营结果，"
+            "不能区分销售少究竟是需求不足、产品未准入、网点未覆盖还是团队未推动。"
+        )
+        st.write(
+            "补齐准入与客户需求数据后，才适合进一步回答：哪些银行还可以增加哪些产品、"
+            "哪些产品应先补准入、哪些产品组合值得做客群试点。"
+        )
 
 with tab_profile:
     st.subheader("动态经营画像")
     st.markdown(
         '<div class="section-note">从机构、产品和客群三个视角形成经营画像；标签展示规则、相对位置和触发依据，不将客群销售份额误认为客户渗透率。</div>',
         unsafe_allow_html=True,
+    )
+    render_management_alerts(
+        df,
+        ["客群数据缺口", "客群规模口径不完整", "客群资产口径不完整"],
+        "客群经营判断的数据缺口",
     )
     profile_options = [
         ("总行", "bank"), ("省份", "province"), ("产品类型", "product_type")
@@ -712,6 +826,11 @@ with tab_opportunity:
         '<div class="section-note">总分只用于筛选优先核查对象；真正的策略要看每个对象的短板、优势和数据证据，不同对象可以有不同发力方向。</div>',
         unsafe_allow_html=True,
     )
+    render_management_alerts(
+        df,
+        ["资源投入产出不可衡量"],
+        "资源投入产出需要补齐的数据",
+    )
     st.warning(
         "内部机会分不等于市场容量或可实现收入。低销售额、少网点只是差距线索；"
         "客群深耕、网点扩展和产品优化还需准入、客群规模、可售范围和资源成本验证。"
@@ -801,6 +920,40 @@ with tab_opportunity:
                     st.write(f"**核心监控：** {lever['核心监控指标']}")
                     st.caption(f"前置条件：{lever['前置条件']}")
 
+            st.markdown("##### 将本对象机会转为团队行动")
+            tracker_columns = [
+                opp_dimension, "发力方向", "建议优先级", "具体动作", "核心监控指标"
+            ]
+            tracker = entity_levers[tracker_columns].rename(columns={
+                opp_dimension: "经营对象",
+            }).copy()
+            tracker["责任人"] = ""
+            tracker["计划完成日期"] = pd.NaT
+            tracker["行动状态"] = "未开始"
+            tracker["阶段复盘"] = ""
+            tracker_config = {
+                "责任人": st.column_config.TextColumn("责任人"),
+                "计划完成日期": st.column_config.DateColumn("计划完成日期", format="YYYY-MM-DD"),
+                "行动状态": st.column_config.SelectboxColumn(
+                    "行动状态", options=["未开始", "进行中", "待协同", "已完成", "暂缓"], default="未开始"
+                ),
+                "阶段复盘": st.column_config.TextColumn("阶段复盘 / 下一步"),
+            }
+            edited_tracker = st.data_editor(
+                tracker, column_config=tracker_config, use_container_width=True,
+                hide_index=True, num_rows="dynamic",
+                key=f"opportunity_action_tracker_{opp_dimension}_{selected_opp_name}",
+            )
+            st.download_button(
+                "下载本对象团队行动清单",
+                edited_tracker.to_csv(index=False).encode("utf-8-sig"),
+                file_name="opportunity_action_tracker.csv", mime="text/csv",
+                key=f"download_opportunity_action_tracker_{opp_dimension}",
+            )
+            st.caption(
+                "当前为浏览会话内编辑并可导出的行动清单；跨成员共享和长期留存仍需接入团队数据库或任务系统。"
+            )
+
         with st.expander("查看所有对象 × 发力方向矩阵"):
             st.dataframe(levers, use_container_width=True, hide_index=True)
             st.download_button(
@@ -823,8 +976,24 @@ with tab_opportunity:
 with tab_strategy:
     st.subheader("三年战略情景与行动路线")
     st.markdown(
-        '<div class="section-note">情景不只是三组增长率，而是由历史经营基数、当前结构性风险、外部环境事实和可执行机会共同构成。</div>',
+        '<div class="section-note">先给出当前经营判断，再展开历史基数、外部信号和三种情景的推导过程。</div>',
         unsafe_allow_html=True,
+    )
+    strategy_management = management_metrics(df)
+    if strategy_management:
+        strategy_cols = st.columns(5)
+        strategy_cols[0].metric("前三家总行占比", f"{strategy_management['top3_bank_share']:.1%}")
+        strategy_cols[1].metric("前三家分支行占比", f"{strategy_management['top3_branch_share']:.1%}")
+        strategy_cols[2].metric("产品类型 HHI", f"{strategy_management['product_hhi']:.2f}")
+        strategy_cols[3].metric("累计净流入率", f"{strategy_management['net_flow_rate']:.1%}")
+        strategy_cols[4].metric("累计赎回率", f"{strategy_management['redemption_rate']:.1%}")
+    render_management_alerts(
+        df,
+        ["资金留存与赎回", "高赎回压力", "合作银行集中度", "分支行贡献集中",
+         "产品结构集中", "最新月销售同比下降", "最新月销售环比下降",
+         "客群数据缺口", "客群规模口径不完整", "客群资产口径不完整",
+         "资源投入产出不可衡量"],
+        "本期战略研判需要优先处理的事项",
     )
 
     st.markdown("#### 第一步｜确认经营基数与历史波动")
@@ -942,7 +1111,6 @@ with tab_strategy:
     sales_vol = float(sales_vol) if pd.notna(sales_vol) else 0.08
     net_vol = float(net_vol) if pd.notna(net_vol) else max(sales_vol, 0.08)
     sales_center = float(np.clip(sales_anchor, -0.20, 0.20)) if pd.notna(sales_anchor) else 0.03
-    strategy_management = management_metrics(df)
     net_flow_amount_mode = ref.get("recent_12m_net_flow", 0.0) > 0
     net_center = (
         float(np.clip(net_anchor, -0.20, 0.20))
@@ -1207,90 +1375,25 @@ with tab_strategy:
         "外部信号只有在来源、适用范围和影响数值均经过核验后才调整情景；情景结果是策略算术推演，不是统计预测或投资收益预测。"
     )
 
-with tab_management:
-    st.subheader("管理层重点关注与行动闭环")
-    st.markdown(
-        '<div class="section-note">面向有限管理精力，先看集中风险、资金质量、产品结构、客群数据和资源效率，再将事项落实到负责人和复盘指标。</div>',
-        unsafe_allow_html=True,
-    )
-    manager = management_metrics(df)
-    if manager:
-        manager_cols = st.columns(5)
-        manager_cols[0].metric("前三家总行销售占比", f"{manager['top3_bank_share']:.1%}")
-        manager_cols[1].metric("最大总行销售占比", f"{manager['top_bank_share']:.1%}")
-        manager_cols[2].metric("前三家分支行销售占比", f"{manager['top3_branch_share']:.1%}")
-        manager_cols[3].metric("产品类型集中度 HHI", f"{manager['product_hhi']:.2f}")
-        manager_cols[4].metric("累计净流入率", f"{manager['net_flow_rate']:.1%}")
-
-        attention = management_watchlist(df)
-        st.markdown("#### 本期需要管理层关注的事项")
-        if not attention.empty:
-            st.dataframe(attention, use_container_width=True, hide_index=True)
-        else:
-            st.success("当前规则没有触发需要升级的管理事项；仍需保持月度监测。")
-
-        st.markdown("#### 管理行动台账")
-        st.caption("可以为每项重点事项补充负责人、计划完成日期和进度；当前版本保存在本次浏览会话中，可导出 CSV 留档。")
-        tracker = attention.copy()
-        tracker["责任人"] = ""
-        tracker["计划完成日期"] = pd.NaT
-        tracker["行动状态"] = "未开始"
-        tracker["阶段复盘"] = ""
-        tracker_config = {
-            "责任人": st.column_config.TextColumn("责任人"),
-            "计划完成日期": st.column_config.DateColumn("计划完成日期", format="YYYY-MM-DD"),
-            "行动状态": st.column_config.SelectboxColumn(
-                "行动状态", options=["未开始", "进行中", "待协同", "已完成", "暂缓"], default="未开始"
-            ),
-            "阶段复盘": st.column_config.TextColumn("阶段复盘 / 下一步"),
-        }
-        edited_tracker = st.data_editor(
-            tracker, column_config=tracker_config, use_container_width=True,
-            hide_index=True, num_rows="dynamic", key="management_action_tracker",
-        )
-        st.download_button(
-            "下载管理行动台账 CSV",
-            edited_tracker.to_csv(index=False).encode("utf-8-sig"),
-            file_name="management_action_tracker.csv", mime="text/csv",
-        )
-
-        st.markdown("#### 部门负责人还应重点补齐的经营数据")
-        data_need_col1, data_need_col2 = st.columns(2)
-        with data_need_col1:
-            st.markdown("**判断客群经营能力**")
-            present_customer = manager["customer_fields_present"]
-            st.write(
-                "已识别字段：" + ("、".join(present_customer) if present_customer else "暂无")
-            )
-            st.write("建议补充：客群人数、活跃客户、客群资产保有、新增客户、客户来源、风险偏好和持有期限。")
-            if not manager["customer_count_available"]:
-                st.warning("目前不能准确计算客户人数占比、客群渗透率和单客贡献；客群名称本身不足以代表客群结构。")
-        with data_need_col2:
-            st.markdown("**判断资源投入产出**")
-            if manager["resource_cost_available"]:
-                st.write("已提供费用字段：" + "、".join(manager["resource_cost_fields"]))
-                st.info(
-                    "费用数据已上传，但在确认唯一计量粒度、分摊规则和是否跨产品重复前，工作台不会直接汇总成本或计算投入产出比。"
-                    "请先按总行 / 月份 / 活动或其他唯一业务键去重，再进入资源效率评估。"
-                )
-            else:
-                st.warning("没有渠道费用、活动费用或销售成本字段，暂时不能评价单位资源产出。")
-                st.write("建议为重点试点记录活动费用、渠道费用、人力投入、有效客户数和新增净流入。")
-
-        st.markdown("#### 管理层建议固定追踪的六项指标")
-        management_kpis = pd.DataFrame([
-            {"管理维度": "增长质量", "每月必看": "销售同比 / 环比、净流入同比 / 环比、期末保有变化"},
-            {"管理维度": "渠道集中", "每月必看": "前三家总行、前三家分支行销售与净流入贡献"},
-            {"管理维度": "产品结构", "每月必看": "产品类型 HHI、集中度、产品准入覆盖和赎回率"},
-            {"管理维度": "客群经营", "每月必看": "客群人数、资产保有、活跃率、新增客户、分层净流入"},
-            {"管理维度": "资源效率", "每季度必看": "渠道费用、活动费用、单网点产出、单客产出、单位净流入成本"},
-            {"管理维度": "执行闭环", "每月必看": "重点机会负责人、阶段目标、进度、偏差和复盘结论"},
-        ])
-        st.dataframe(management_kpis, use_container_width=True, hide_index=True)
-        st.caption("当前数据只覆盖销售、赎回、净流入和保有等经营结果；没有费用和投入工时前，不应以销售额排名代替资源效率排名。")
-
 with tab_quality:
     st.subheader("数据质量与口径检查")
+    quality_management = management_metrics(df)
+    if quality_management:
+        quality_gaps = []
+        if not quality_management["customer_fields_present"]:
+            quality_gaps.append("缺少客群分类字段，暂不能做客群分层经营判断")
+        elif not quality_management["customer_count_available"]:
+            quality_gaps.append("已有客群标签，但缺少客户人数快照")
+        elif not quality_management["customer_aum_available"]:
+            quality_gaps.append("已有客户人数，但缺少客群资产保有快照")
+        if not quality_management["resource_cost_available"]:
+            quality_gaps.append("缺少有效费用数值，暂不能评价渠道 / 活动投入产出")
+        st.markdown("#### 先看会影响经营结论的关键缺口")
+        if quality_gaps:
+            for gap in quality_gaps:
+                st.warning(gap)
+        else:
+            st.success("客群人数 / 资产与费用字段已提供；仍需核验口径、去重粒度和可比性。")
     quality_1, quality_2, quality_3, quality_4 = st.columns(4)
     quality_1.metric("数据行数", f"{len(df):,}")
     quality_2.metric("总行数量", f"{df['bank'].nunique():,}")
