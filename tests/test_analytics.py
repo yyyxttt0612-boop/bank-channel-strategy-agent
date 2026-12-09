@@ -450,3 +450,40 @@ def test_chinese_column_mapping_and_derived_net_flow():
     clean, errors = validate_and_clean(raw)
     assert not errors
     assert clean.iloc[0].net_flow == 70
+
+
+
+def test_aum_bridge_compares_beginning_aum_to_previous_month_end_only_on_matching_grain():
+    rows = []
+    for month, begins, ends in [
+        ("2026-01-01", [100.0, 200.0], [110.0, 220.0]),
+        ("2026-02-01", [112.0, 225.0], [120.0, 235.0]),
+    ]:
+        for product, begin, end in zip(["P1", "P2"], begins, ends):
+            rows.append({
+                "month": pd.Timestamp(month),
+                "bank": "演示银行",
+                "province": "江苏",
+                "branch": "南京分行",
+                "product": product,
+                "begin_aum": begin,
+                "net_flow": 5.0,
+                "investment_pnl": 1.0,
+                "other_aum_adjustments": 0.0,
+                "end_aum": end,
+            })
+    frame = pd.DataFrame(rows)
+    bridge = aum_bridge_reconciliation(frame)
+    assert bridge["available"] is True
+    assert bridge["begin_vs_previous_end_delta"] == pytest.approx(7.0)
+
+    # A missing prior snapshot row breaks one-to-one coverage, so comparison is withheld.
+    incomplete = frame[~(
+        (frame["month"] == pd.Timestamp("2026-01-01"))
+        & (frame["product"] == "P2")
+    )].copy()
+    assert aum_bridge_reconciliation(incomplete)["begin_vs_previous_end_delta"] is None
+
+    # Duplicate key rows also prevent a misleading partial comparison.
+    duplicated = pd.concat([frame, frame.iloc[[0]]], ignore_index=True)
+    assert aum_bridge_reconciliation(duplicated)["begin_vs_previous_end_delta"] is None
