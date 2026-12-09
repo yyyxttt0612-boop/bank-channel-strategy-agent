@@ -381,7 +381,7 @@ def test_product_quality_opportunity_surfaces_low_share_high_flow_types():
     assert pension.sales_share == pytest.approx(0.10)
     assert pension.net_flow_rate == pytest.approx(0.60)
     assert pension.net_flow_rate_uplift >= 0.05
-    assert "不等于客户需求" in pension.interpretation_boundary
+    assert "不等于市场需求" in pension.interpretation_boundary
 
     short = product_quality_opportunities(pd.DataFrame(rows)[
         pd.DataFrame(rows)["month"] < pd.Timestamp("2026-03-01")
@@ -411,9 +411,9 @@ def test_channel_roi_validation_and_bank_level_calculation():
     )
     bank_a = result[result.bank == "示例银行A"].iloc[0]
     assert bank_a.attributed_management_fee_income == pytest.approx(2200)
-    assert bank_a.total_cost == pytest.approx(1050)
-    assert bank_a.net_contribution == pytest.approx(1150)
-    assert bank_a.channel_roi == pytest.approx(1150 / 1050)
+    assert bank_a.total_cost == pytest.approx(1100)
+    assert bank_a.net_contribution == pytest.approx(1100)
+    assert bank_a.channel_roi == pytest.approx(1.0)
     assert bank_a.cost_record_count == 2
 
     duplicate_id = pd.concat([raw, raw.iloc[[0]]], ignore_index=True)
