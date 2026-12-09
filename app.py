@@ -221,7 +221,7 @@ def _sparkline_figure(values: pd.Series, color: str) -> go.Figure:
             line=dict(color=color, width=2), hoverinfo="skip",
         ))
     fig.update_layout(
-        height=34, margin=dict(l=0, r=0, t=0, b=0), showlegend=False,
+        height=20, margin=dict(l=0, r=0, t=0, b=0), showlegend=False,
         paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
         xaxis=dict(visible=False, fixedrange=True),
         yaxis=dict(visible=False, fixedrange=True),
@@ -466,10 +466,11 @@ def build_monthly_onepager_pdf(
         _OnePagerTrendChart(monthly_trend(data), page_width - 20 * mm, 91),
         Paragraph("总行销售贡献", heading_style),
     ])
-    bank_data = grouped_performance(data, "bank").sort_values(
+    bank_all = grouped_performance(data, "bank").sort_values(
         "sales_amount", ascending=False
-    ).head(4).copy()
-    bank_total = float(bank_data["sales_amount"].sum()) if not bank_data.empty else 0.0
+    )
+    bank_total = float(bank_all["sales_amount"].sum()) if not bank_all.empty else 0.0
+    bank_data = bank_all.head(4).copy()
     bank_data["sales_share"] = (
         bank_data["sales_amount"] / bank_total if bank_total > 0 else 0.0
     )
@@ -677,14 +678,20 @@ def make_tree_chart(data: pd.DataFrame, metric: str = "sales_amount"):
     grouped = data.groupby(["bank", "province", "branch"], as_index=False, dropna=False)[metric].sum()
     if grouped.empty or grouped[metric].sum() <= 0:
         return None
+    display_metric = "销售额（亿元）" if metric == "sales_amount" else f"{metric}（亿元）"
+    grouped["amount_yi"] = grouped[metric] / 100_000_000
     fig = px.sunburst(
-        grouped, path=["bank", "province", "branch"], values=metric,
-        color=metric, color_continuous_scale="Blues", maxdepth=3,
+        grouped, path=["bank", "province", "branch"], values="amount_yi",
+        color="amount_yi", color_continuous_scale=["#e8eef4", COLOR_SCALE], maxdepth=3,
+        labels={"amount_yi": display_metric},
     )
     fig.update_traces(
         textinfo="label+percent entry",
         insidetextorientation="radial",
-        hovertemplate="<b>%{label}</b><br>金额：%{value:,.0f}<br>占上级：%{percentParent:.1%}<extra></extra>",
+        hovertemplate=(
+            "<b>%{label}</b><br>" + display_metric
+            + "：%{value:,.2f}<br>占上级：%{percentParent:.1%}<extra></extra>"
+        ),
     )
     fig.update_layout(
         margin=dict(t=10, l=10, r=10, b=10), height=470,
@@ -1302,9 +1309,10 @@ with tab_history:
         st.markdown("#### 产品类型销售结构")
         type_mix = df.groupby("product_type", as_index=False)["sales_amount"].sum()
         if not type_mix.empty:
+            type_mix["sales_yi"] = type_mix["sales_amount"] / 100_000_000
             type_fig = px.pie(
-                type_mix, names="product_type", values="sales_amount", hole=0.58,
-                labels={"product_type": "产品类型", "sales_amount": "销售额"},
+                type_mix, names="product_type", values="sales_yi", hole=0.58,
+                labels={"product_type": "产品类型", "sales_yi": "销售额（亿元）"},
             )
             type_fig.update_traces(textposition="inside", textinfo="label+percent")
             type_fig.update_layout(height=330, margin=dict(t=10, l=10, r=10, b=10), showlegend=False)
@@ -1422,10 +1430,12 @@ with tab_history:
             with c1:
                 product_mix = org_data.groupby("product_type", as_index=False)["sales_amount"].sum()
                 if not product_mix.empty:
-                    st.plotly_chart(
-                        px.pie(product_mix, names="product_type", values="sales_amount", hole=0.5),
-                        use_container_width=True,
+                    product_mix["sales_yi"] = product_mix["sales_amount"] / 100_000_000
+                    mix_fig = px.pie(
+                        product_mix, names="product_type", values="sales_yi", hole=0.5,
+                        labels={"product_type": "产品类型", "sales_yi": "销售额（亿元）"},
                     )
+                    st.plotly_chart(mix_fig, use_container_width=True)
             with c2:
                 branch_trend = monthly_trend(org_data)
                 branch_trend["sales_yi"] = branch_trend["sales_amount"] / 100_000_000
