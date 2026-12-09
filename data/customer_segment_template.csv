@@ -1,0 +1,2 @@
+period_end,bank,bank_id,branch,branch_id,customer_segment,customer_age_band,customer_asset_band,risk_tolerance,customer_source,customer_count,active_customer_count,new_customer_count,customer_asset_aum,source_system,source_updated_at
+2026-11-30,示例银行A,BANK_A,江苏分行,BRANCH_A1,稳健配置客户,35-49岁,中等资产,稳健型,代发薪/存量,800,560,25,65000000,示例客户标签系统,2026-12-01
