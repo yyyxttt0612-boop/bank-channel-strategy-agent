@@ -26,11 +26,13 @@ organization_performance = channel_analytics.organization_performance
 scenario_projection = channel_analytics.scenario_projection
 scenario_reference = channel_analytics.scenario_reference
 product_channel_fit = channel_analytics.product_channel_fit
+product_quality_opportunities = channel_analytics.product_quality_opportunities
+channel_roi_by_bank = channel_analytics.channel_roi_by_bank
 exclude_incomplete_month = channel_analytics.exclude_incomplete_month
 duplicate_key_diagnostics = channel_analytics.duplicate_key_diagnostics
 aum_bridge_reconciliation = channel_analytics.aum_bridge_reconciliation
 
-from src.data_io import validate_and_clean
+from src.data_io import validate_and_clean, validate_and_clean_roi
 from src.demo_data import make_demo_data
 
 
@@ -382,6 +384,8 @@ source_col, period_col, rows_col, cutoff_col = st.columns([1.8, 1.25, 0.8, 1.5])
 source_col.caption(f"当前数据：{data_source_label}")
 period_col.caption(f"分析期间：{df['month'].min():%Y-%m} 至 {df['month'].max():%Y-%m}")
 rows_col.caption(f"有效记录：{len(df):,} 行")
+identified_grain = "月度汇总" if date_status["grain"] == "monthly" else "日度明细"
+grain_origin = "自动识别为" if grain_label == "自动识别" else "手动指定为"
 if date_status["excluded_month"] is not None:
     progress = date_status["excluded_month_calendar_progress"]
     progress_label = (
@@ -389,17 +393,20 @@ if date_status["excluded_month"] is not None:
         f"{date_status['excluded_month_total_days']} 天"
     )
     cutoff_col.caption(
-        f"数据截止 {date_status['data_cutoff']:%Y-%m-%d}｜"
+        f"日期字段：{grain_origin}{identified_grain}｜数据截止 "
+        f"{date_status['data_cutoff']:%Y-%m-%d}｜"
         f"{date_status['excluded_month']:%Y-%m} 日历进度 {progress_label}"
         f"（{progress:.1%}）｜未完整月已剔除"
     )
 elif date_status["grain"] == "monthly":
     cutoff_col.caption(
-        f"日期口径：月度汇总｜最新完整月 {date_status['latest_complete_month']:%Y-%m}"
+        f"日期字段：{grain_origin}{identified_grain}｜"
+        f"最新完整月 {date_status['latest_complete_month']:%Y-%m}"
     )
 else:
     cutoff_col.caption(
-        f"日期口径：日度明细｜数据截止 {date_status['data_cutoff']:%Y-%m-%d}｜"
+        f"日期字段：{grain_origin}{identified_grain}｜"
+        f"数据截止 {date_status['data_cutoff']:%Y-%m-%d}｜"
         "最新月份已按完整月规则校验"
     )
 
@@ -426,6 +433,7 @@ if not product_summary.empty:
 else:
     top_sales_type = None
     top_flow_type = None
+low_share_quality = product_quality_opportunities(df)
 
 bridge = aum_bridge_reconciliation(df)
 branch_summary = organization_performance(df).sort_values(
@@ -479,14 +487,29 @@ with summary_cols[1]:
                 f"销售贡献最高的是 **{top_sales_type['product_type']}**，"
                 f"占总销售 **{top_sales_type.sales_share:.1%}**。"
             )
-        if top_flow_type is not None:
-            st.write(
-                f"产品类型中净流入率最高的是 **{top_flow_type['product_type']}**"
-                f"（**{top_flow_type.net_flow_rate:.1%}**）。"
+        if not low_share_quality.empty:
+            lead_quality = low_share_quality.iloc[0]
+            st.success(
+                f"值得核查的“低占比、高质量”线索：**{lead_quality['product_type']}**"
+                f"销售占比 **{lead_quality['sales_share']:.1%}**，"
+                f"净流入率 **{lead_quality['net_flow_rate']:.1%}**，"
+                f"高于全体 **{lead_quality['net_flow_rate_uplift']:.1%}**。"
             )
-            if top_sales_type is not None and str(top_flow_type["product_type"]) != str(top_sales_type["product_type"]):
-                st.info("规模贡献领先与资金质量领先并非同一品类，建议进一步核查差异原因。")
-        st.caption("以上只反映当前已发生业务的销售与资金流，不直接代表客户需求、适当性或未来增长空间。")
+            st.caption(
+                f"筛查条件：销售占比 ≤15%、净流入率高于整体至少5个百分点、"
+                f"观察不少于3个月。当前命中 {len(low_share_quality)} 个品类。"
+            )
+        elif top_flow_type is not None:
+            st.write(
+                f"当前净流入率最高的是 **{top_flow_type['product_type']}**"
+                f"（**{top_flow_type.net_flow_rate:.1%}**），但尚未同时满足低占比、高于整体5个百分点和最少3个月样本条件。"
+            )
+        else:
+            st.write("当前产品样本不足，暂不能识别低占比、高净流入的组合线索。")
+        st.caption(
+            "这是已发生业务的筛查线索，不等于客户需求或产品适配；"
+            "还需核验准入、可售网点、客群风险偏好和资源成本。"
+        )
 with summary_cols[2]:
     with st.container(border=True):
         st.markdown("**判断 3｜渠道结构与覆盖**")
@@ -526,70 +549,94 @@ with summary_cols[2]:
         st.caption("实际有销售的分支机构数量不等于银行全部可售网点。")
 
 st.markdown("### 本期需要讨论 / 决策的两项重点")
-home_attention = management_watchlist(df)
-home_decisions = []
-if not home_attention.empty:
-    for _, item in home_attention[
-        home_attention["优先级"].isin(["P1", "P2"])
-    ].head(2).iterrows():
-        home_decisions.append({
-            "待决策事项": item["关注事项"],
-            "当前依据": item["当前信号"],
-            "建议动作": item["管理动作"],
-            "责任人": "",
-            "计划完成日期": pd.NaT,
-            "状态": "待确认",
-        })
-if len(home_decisions) < 2:
-    fallback_decisions = [
-        {
-            "待决策事项": "银行视角经营指标",
-            "当前依据": "当前数据未包含银行中收、客户覆盖或存款派生等合作行结果指标",
-            "建议动作": "明确合作银行可提供的指标、定义、统计周期和数据责任人",
-            "责任人": "",
-            "计划完成日期": pd.NaT,
-            "状态": "待确认",
-        },
-        {
-            "待决策事项": "产品准入与在售货架",
-            "当前依据": "当前数据没有总行 × 产品准入、在售状态、额度和可售网点清单",
-            "建议动作": "整理银行产品准入及在售清单，按生效日期维护产品货架和可售状态",
-            "责任人": "",
-            "计划完成日期": pd.NaT,
-            "状态": "待确认",
-        },
-    ]
-    for item in fallback_decisions:
-        if len(home_decisions) >= 2:
-            break
-        if item["待决策事项"] not in [row["待决策事项"] for row in home_decisions]:
-            home_decisions.append(item)
-
-decision_frame = pd.DataFrame(home_decisions)
-decision_config = {
-    "待决策事项": st.column_config.TextColumn("待决策事项", width="medium", disabled=True),
-    "当前依据": st.column_config.TextColumn("当前依据", width="large", disabled=True),
-    "建议动作": st.column_config.TextColumn("建议动作", width="large"),
-    "责任人": st.column_config.TextColumn("责任人", width="medium"),
-    "计划完成日期": st.column_config.DateColumn("计划完成日期", format="YYYY-MM-DD", width="medium"),
-    "状态": st.column_config.SelectboxColumn(
-        "状态", options=["待确认", "未开始", "进行中", "待协同", "已完成", "暂缓"],
-        default="待确认", width="small",
-    ),
-}
-edited_home_decisions = st.data_editor(
-    decision_frame, use_container_width=True, hide_index=True,
-    column_config=decision_config, key="home_decision_tracker",
+st.caption(
+    "以下是供部门会议明确拍板的议题，不是系统自动批准的资源安排。"
+    "请在会议中选择方案、填写牵头人和完成日期；当前记录仍只在本次会话内保存。"
 )
+decision_specs = [
+    {
+        "key": "roi_pilot",
+        "title": "决策 1｜是否在 2027 年第一季度启动渠道费用 ROI 试点",
+        "basis": (
+            "当前数据没有有效的渠道费用与归因管理费收入明细，增长机会排序不含成本效率，"
+            "因此暂不能回答“有限资源先投哪家总行”。"
+        ),
+        "recommendation": (
+            "建议同意小范围试点：先按总行 × 月度归集基金公司渠道归因管理费收入、代销佣金、"
+            "渠道 / 活动 / 销售费用和人力成本，费用记录使用唯一 ID，并由财务确认分摊口径。"
+        ),
+        "options": [
+            "同意：2027 Q1 启动小范围试点",
+            "修改：先完成财务口径与样表验收，再启动",
+            "暂缓：本季度不接入费用数据",
+        ],
+        "owner_placeholder": "建议牵头：渠道运营；协同：财务 / 人力",
+    },
+    {
+        "key": "action_platform",
+        "title": "决策 2｜是否确定跨成员共享的行动台账平台",
+        "basis": (
+            "当前行动清单仅支持会话内编辑与 CSV 导出，尚无多人写入、权限控制、状态流转和修改留痕。"
+        ),
+        "recommendation": (
+            "建议优先评估飞书多维表格作为共享台账；如公司 IT 或数据安全要求不允许，"
+            "则接入现有任务系统。平台确认前继续保留 CSV 过渡，不宣称已经实现协同。"
+        ),
+        "options": [
+            "同意：以飞书多维表格作为目标平台",
+            "修改：优先接入公司现有任务系统",
+            "暂缓：保留 CSV 过渡方式",
+        ],
+        "owner_placeholder": "建议牵头：部门运营；协同：IT / 信息安全",
+    },
+]
+home_decisions = []
+for decision in decision_specs:
+    with st.container(border=True):
+        st.markdown(f"**{decision['title']}**")
+        st.write(f"当前依据：{decision['basis']}")
+        st.info(f"建议方案：{decision['recommendation']}")
+        selected_option = st.selectbox(
+            "本次会议拟定结论",
+            decision["options"],
+            key=f"home_decision_choice_{decision['key']}",
+        )
+        owner_col, due_col, status_col = st.columns([1.2, 1, 1])
+        owner = owner_col.text_input(
+            "牵头责任人 / 部门",
+            placeholder=decision["owner_placeholder"],
+            key=f"home_decision_owner_{decision['key']}",
+        )
+        due_date = due_col.text_input(
+            "计划完成日期",
+            placeholder="YYYY-MM-DD",
+            key=f"home_decision_due_{decision['key']}",
+        )
+        status = status_col.selectbox(
+            "决策状态",
+            ["待部门确认", "已同意", "修改后同意", "暂缓"],
+            key=f"home_decision_status_{decision['key']}",
+        )
+        home_decisions.append({
+            "待决策事项": decision["title"],
+            "当前依据": decision["basis"],
+            "建议方案": decision["recommendation"],
+            "会议拟定结论": selected_option,
+            "牵头责任人 / 部门": owner,
+            "计划完成日期": due_date,
+            "决策状态": status,
+        })
+
+edited_home_decisions = pd.DataFrame(home_decisions)
 st.download_button(
-    "导出本期经营结论与待决策事项",
+    "导出本期经营结论与会议决策记录",
     edited_home_decisions.to_csv(index=False).encode("utf-8-sig"),
-    file_name="monthly_business_conclusions_and_decisions.csv",
+    file_name="monthly_business_decisions.csv",
     mime="text/csv",
 )
 st.caption(
-    "责任人与完成日期由团队在本次复盘中确认。当前行动台账可在会话内编辑并导出；"
-    "尚未接入数据库，不能保证多成员实时共享或长期保存。"
+    "当前可在本次会话内选择方案、填写责任人与日期并导出；"
+    "飞书 / 任务系统尚未接入，跨成员共享和长期留存仍需平台配置与权限审批。"
 )
 
 st.markdown("### 本期经营指标底盘")
@@ -1117,6 +1164,92 @@ with tab_opportunity:
     opp_dimension = {
         "总行": "bank", "省份": "province", "产品类型": "product_type", "产品": "product"
     }[opp_dimension_label]
+
+    roi_by_bank = pd.DataFrame()
+    roi_columns = [
+        "period_end", "bank", "bank_id", "branch", "branch_id", "product",
+        "product_id", "activity_id", "cost_center", "fund_channel_management_fee_income",
+        "distribution_commission_cost", "channel_cost", "activity_cost", "sales_cost",
+        "staff_cost", "staff_hours", "allocation_method", "allocation_basis",
+        "cost_record_id", "source_updated_at",
+    ]
+    with st.expander("接入渠道费用与收入归因表｜首期按总行比较 ROI", expanded=False):
+        st.caption(
+            "仅计算基金公司渠道归因管理费收入与渠道成本，不代表合作银行中收。"
+            "首期按总行汇总；不把总行级费用自行复制分摊到分支行或产品。"
+        )
+        template = pd.DataFrame(columns=roi_columns)
+        st.download_button(
+            "下载渠道费用 ROI 模板",
+            template.to_csv(index=False).encode("utf-8-sig"),
+            file_name="channel_resource_roi_template.csv",
+            mime="text/csv",
+            key="download_channel_roi_template",
+        )
+        roi_upload = st.file_uploader(
+            "上传费用 / 收入归因 CSV 或 Excel",
+            type=["csv", "xlsx"],
+            key="channel_roi_upload",
+        )
+        if roi_upload is not None:
+            try:
+                raw_roi = (
+                    pd.read_csv(roi_upload)
+                    if roi_upload.name.lower().endswith(".csv")
+                    else pd.read_excel(roi_upload)
+                )
+                clean_roi, roi_errors = validate_and_clean_roi(raw_roi)
+            except Exception as exc:
+                clean_roi, roi_errors = pd.DataFrame(), [f"文件读取失败：{exc}"]
+            if roi_errors:
+                for error in roi_errors:
+                    st.error(error)
+            else:
+                roi_by_bank = channel_roi_by_bank(
+                    clean_roi, df["month"].min(), df["month"].max()
+                )
+                if selected_bank_global != "全部总行":
+                    roi_by_bank = roi_by_bank[
+                        roi_by_bank["bank"].astype(str) == selected_bank_global
+                    ].copy()
+                if roi_by_bank.empty:
+                    st.warning("费用文件校验通过，但所选统计期间 / 总行范围内没有可用于计算的记录。")
+                else:
+                    roi_view = roi_by_bank[[
+                        "bank", "attributed_management_fee_income", "total_cost",
+                        "net_contribution", "channel_roi", "cost_record_count",
+                    ]].rename(columns={
+                        "bank": "总行",
+                        "attributed_management_fee_income": "归因管理费收入",
+                        "total_cost": "渠道总成本",
+                        "net_contribution": "渠道净贡献",
+                        "channel_roi": "渠道 ROI",
+                        "cost_record_count": "费用记录数",
+                    })
+                    for column in ["归因管理费收入", "渠道总成本", "渠道净贡献"]:
+                        roi_view[column] = roi_view[column].map(money)
+                    roi_view["渠道 ROI"] = roi_view["渠道 ROI"].map(
+                        lambda value: f"{value:+.1%}" if pd.notna(value) else "成本为0，无法计算"
+                    )
+                    st.dataframe(roi_view, use_container_width=True, hide_index=True)
+                    st.caption(
+                        f"匹配期间：{roi_by_bank['period_start'].min():%Y-%m} 至 "
+                        f"{roi_by_bank['period_end'].max():%Y-%m}。"
+                        "渠道净贡献 = 归因管理费收入 - 渠道总成本；"
+                        "渠道 ROI = 渠道净贡献 / 渠道总成本。"
+                        "若要用于预算决策，还需财务核验收入归因、费用完整性和成本分摊。"
+                    )
+                    unmatched = sorted(
+                        set(clean_roi["bank"].astype(str))
+                        - set(df["bank"].astype(str))
+                    )
+                    if unmatched:
+                        st.warning(
+                            "费用表包含当前销售样本中无法按总行名称匹配的对象："
+                            + "、".join(unmatched)
+                            + "。请统一总行名称 / 编码后再比较。"
+                        )
+
     opps = opportunity_table(df, opp_dimension)
     levers = opportunity_levers(df, opp_dimension)
     if not opps.empty:
@@ -1144,10 +1277,30 @@ with tab_opportunity:
                 "优先发力方向": lever_name,
                 "建议先做什么": lever_action,
             })
-        st.dataframe(pd.DataFrame(focus_rows), use_container_width=True, hide_index=True)
+        focus_view = pd.DataFrame(focus_rows)
+        if not roi_by_bank.empty and opp_dimension == "bank":
+            roi_lookup = roi_by_bank.set_index("bank")
+            focus_view["渠道 ROI（费用样本）"] = focus_view["经营对象"].map(
+                lambda name: (
+                    f"{roi_lookup.loc[name, 'channel_roi']:+.1%}"
+                    if name in roi_lookup.index and pd.notna(roi_lookup.loc[name, "channel_roi"])
+                    else "未匹配 / 不可计算"
+                )
+            )
+            focus_view["渠道净贡献"] = focus_view["经营对象"].map(
+                lambda name: (
+                    money(roi_lookup.loc[name, "net_contribution"])
+                    if name in roi_lookup.index else "未匹配"
+                )
+            )
+        st.dataframe(focus_view, use_container_width=True, hide_index=True)
         st.caption(
             "按当前样本内的相对评分排序，只用于确定先核查谁；建议动作结合对象自身信号排序。"
             "这不是外部市场潜力排名，也不代表自动批准资源投入。"
+            + (
+                "渠道 ROI 为独立投入效率指标，不与机会分混加；小成本基数、漏计费用或归因不完整时可能失真。"
+                if not roi_by_bank.empty and opp_dimension == "bank" else ""
+            )
         )
 
         score_cols = st.columns(4)
