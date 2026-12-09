@@ -435,6 +435,16 @@ with summary_cols[0]:
             f"累计净流入率 **{flow_rate:.1%}**；期末保有为独立存量指标 "
             f"**{money(kpi['aum'])}**，不能直接等同累计净流入。"
         )
+        if home_metrics:
+            latest_change = []
+            if pd.notna(home_metrics["latest_month_yoy"]):
+                latest_change.append(f"最新完整月销售同比 {home_metrics['latest_month_yoy']:+.1%}")
+            if pd.notna(home_metrics["latest_month_mom"]):
+                latest_change.append(f"环比 {home_metrics['latest_month_mom']:+.1%}")
+            if latest_change:
+                st.write("；".join(latest_change) + "。")
+            else:
+                st.caption("最新完整月缺少可比基数，暂不展示销售同比 / 环比结论。")
         if bridge["available"]:
             st.caption(
                 f"最新月保有勾稽差额：{money(bridge['difference'])}。"
