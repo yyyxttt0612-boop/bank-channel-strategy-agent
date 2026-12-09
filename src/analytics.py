@@ -52,6 +52,26 @@ def _latest_aum_rows(df: pd.DataFrame) -> pd.DataFrame:
     return df.sort_values("month").groupby(keys, as_index=False, dropna=False).tail(1)
 
 
+def kpi_summary(df: pd.DataFrame) -> dict:
+    if df.empty:
+        return {
+            "sales": 0.0, "redemption": 0.0, "net_flow": 0.0, "aum": 0.0,
+            "branches": 0, "products": 0, "banks": 0,
+        }
+    latest_rows = _latest_aum_rows(df)
+    branch_keys = [c for c in ["bank_id", "bank", "province", "branch_id", "branch"] if c in df.columns]
+    bank_keys = [c for c in ["bank_id", "bank"] if c in df.columns]
+    return {
+        "sales": float(df["sales_amount"].sum()),
+        "redemption": float(df["redemption_amount"].sum()),
+        "net_flow": float(df["net_flow"].sum()),
+        "aum": float(latest_rows["end_aum"].sum()),
+        "branches": int(df[branch_keys].drop_duplicates().shape[0]) if branch_keys else 0,
+        "products": int(df["product"].nunique()),
+        "banks": int(df[bank_keys].drop_duplicates().shape[0]) if bank_keys else 0,
+    }
+
+
 def _peer_score(values: pd.Series, reverse: bool = False) -> pd.Series:
     """Convert a peer-group ranking to 0-100; 50 is neutral when evidence is insufficient."""
     numeric = pd.to_numeric(values, errors="coerce").replace([np.inf, -np.inf], np.nan)
