@@ -2419,7 +2419,14 @@ with tab_opportunity:
             )
 
         with st.expander("查看所有对象 × 发力方向矩阵"):
-            compact_dataframe(levers, use_container_width=True, hide_index=True)
+            for _, lever_row in levers.iterrows():
+                with st.container(border=True):
+                    st.markdown(
+                        f"**{lever_row[opp_dimension]}｜{lever_row['发力方向']}**  ·  "
+                        f"{lever_row['建议优先级']}"
+                    )
+                    st.write(lever_row["具体动作"])
+                    st.caption(f"核心监控指标：{lever_row['核心监控指标']}")
             st.download_button(
                 "下载对象化发力方向 CSV", levers.to_csv(index=False).encode("utf-8-sig"),
                 file_name="growth_lever_actions.csv", mime="text/csv",
@@ -2931,20 +2938,24 @@ with tab_strategy:
     if not strategy_opps.empty:
         focus = strategy_opps.head(5).copy()
         st.markdown("**当前历史经营数据下优先核查的对象**")
-        compact_dataframe(
-            focus[[
-                strategy_dimension, "opportunity_score", "priority",
-                "momentum_score", "flow_quality_score", "interpretation",
-            ]],
-            use_container_width=True, hide_index=True,
-        )
+        for _, focus_row in focus.iterrows():
+            with st.container(border=True):
+                st.markdown(
+                    f"**{focus_row[strategy_dimension]}**  ·  {focus_row['priority']}  ·  "
+                    f"同组分 {focus_row['opportunity_score']:.0f}"
+                )
+                st.write(focus_row["interpretation"])
         best_entities = set(focus[strategy_dimension].astype(str))
         best_levers = strategy_levers[strategy_levers[strategy_dimension].astype(str).isin(best_entities)]
         st.markdown("**对应的具体发力方向**")
-        compact_dataframe(
-            best_levers[[strategy_dimension, "发力方向", "建议优先级", "具体动作", "核心监控指标"]],
-            use_container_width=True, hide_index=True,
-        )
+        for _, lever_row in best_levers.iterrows():
+            with st.container(border=True):
+                st.markdown(
+                    f"**{lever_row[strategy_dimension]}｜{lever_row['发力方向']}**  ·  "
+                    f"{lever_row['建议优先级']}"
+                )
+                st.write(lever_row["具体动作"])
+                st.caption(f"核心监控指标：{lever_row['核心监控指标']}")
 
     st.markdown("#### 第六步｜情景切换和管理层决策触发条件")
     st.markdown(
