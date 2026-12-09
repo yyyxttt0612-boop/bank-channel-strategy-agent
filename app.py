@@ -1154,11 +1154,11 @@ with tab_overview:
     )
     
     st.markdown("### 本期需要讨论 / 决策的两项重点")
-st.caption(
+    st.caption(
     "以下事项用于会议确认，不是系统自动批准的资源安排。默认只读；点击编辑后填写会议结论、责任人、计划完成日期和状态。"
     "当前记录保存在浏览会话中，尚未写入共享数据库。"
-)
-decision_specs = [
+    )
+    decision_specs = [
         {
             "key": "roi_pilot",
             "title": "决策 1｜是否在 2027 年第一季度启动渠道费用 ROI 试点",
