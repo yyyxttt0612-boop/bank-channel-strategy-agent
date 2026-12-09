@@ -1,2 +1,1 @@
 period_end,bank,bank_id,branch,branch_id,product,product_id,product_type,customer_segment,bank_commission_income,bank_channel_fund_aum,bank_customer_total,bank_customer_covered,bank_deposit_increment,source_system,source_updated_at,definition_version,allocation_method,notes
-2026-01-31,示例银行A,BANK_A,,,,,,,150000,120000000,50000,18000,20000000,银行经营系统,2026-02-05,示例口径v1,银行财务归属口径,虚构示例数据；存款增量仅表示银行提供的关联口径不代表因果归因
