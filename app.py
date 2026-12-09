@@ -216,8 +216,8 @@ def render_kpi_cards(data: pd.DataFrame, summary: dict) -> None:
     if history.empty:
         return
     latest_month = history.index.max()
-    rate = summary.get("net_flow_rate", 0.0)
-    redemption_rate = summary.get("redemption_rate", 0.0)
+    rate = summary["net_flow"] / summary["sales"] if summary["sales"] > 0 else 0.0
+    redemption_rate = summary["redemption"] / summary["sales"] if summary["sales"] > 0 else 0.0
     specifications = [
         ("累计销售额", money(summary["sales"]), _kpi_change_text(history, "sales"),
          history["sales"], COLOR_SCALE),
@@ -488,6 +488,12 @@ grain_value = {
     "日度明细": "daily",
 }[grain_label]
 df_raw, date_status = exclude_incomplete_month(df_loaded, grain_value)
+identified_grain = "月份（YYYY-MM）" if date_status["grain"] == "monthly" else "交易日（YYYY-MM-DD）"
+if grain_label == "自动识别":
+    st.sidebar.info(f"当前识别为：{identified_grain}")
+else:
+    st.sidebar.caption(f"当前手动指定为：{identified_grain}")
+
 if df_raw.empty:
     cutoff_label = (
         date_status["data_cutoff"].strftime("%Y-%m-%d")
@@ -495,9 +501,20 @@ if df_raw.empty:
     )
     st.error(
         f"日度数据截至 {cutoff_label}，当前没有已结束的完整月份可供同比 / 环比分析。"
-        "请补充完整月份，或确认源数据实际为月度汇总后调整日期口径。"
+        "请补充完整月份，或在上方手动指定日期口径后重新校验。"
     )
     st.stop()
+
+with st.sidebar.expander("数据更新责任与排期", expanded=False):
+    data_owner = st.text_input(
+        "数据负责人 / 部门", value="",
+        placeholder="待指定，例如：渠道运营 / 张某",
+        key="data_owner_input",
+    )
+    next_update_date = st.date_input(
+        "下次更新日期", value=None, format="YYYY-MM-DD",
+        key="next_update_date_input",
+    )
 
 min_date = df_raw["month"].min().date()
 max_date = df_raw["month"].max().date()
@@ -538,7 +555,7 @@ st.markdown(
     """,
     unsafe_allow_html=True,
 )
-source_col, period_col, rows_col, cutoff_col = st.columns([1.8, 1.25, 0.8, 1.5])
+source_col, period_col, rows_col, cutoff_col, update_col = st.columns([1.55, 1.15, 0.75, 1.55, 1.5])
 source_col.caption(f"当前数据：{data_source_label}")
 period_col.caption(f"分析期间：{df['month'].min():%Y-%m} 至 {df['month'].max():%Y-%m}")
 rows_col.caption(f"有效记录：{len(df):,} 行")
@@ -567,8 +584,16 @@ else:
         f"数据截止 {date_status['data_cutoff']:%Y-%m-%d}｜"
         "最新月份已按完整月规则校验"
     )
+next_update_label = next_update_date.strftime("%Y-%m-%d") if next_update_date else "待排期"
+owner_label = data_owner.strip() if data_owner and data_owner.strip() else "待指定"
+update_col.markdown(
+    f'<div class="meta-strip">下次更新：{html.escape(next_update_label)}<br>'
+    f'数据负责人：{html.escape(owner_label)}</div>',
+    unsafe_allow_html=True,
+)
 
 kpi = kpi_summary(df)
+render_kpi_cards(df, kpi)
 st.markdown("## 本期经营结论｜3 条判断 + 2 项待决策")
 st.caption(
     "先看本期最重要的经营判断和待决策事项。结论基于当前筛选范围和已提供字段；"
@@ -796,16 +821,6 @@ st.caption(
     "当前可在本次会话内选择方案、填写责任人与日期并导出；"
     "飞书 / 任务系统尚未接入，跨成员共享和长期留存仍需平台配置与权限审批。"
 )
-
-st.markdown("### 本期经营指标底盘")
-metric_row_1 = st.columns(3)
-metric_row_1[0].metric("累计销售额", money(kpi["sales"]))
-metric_row_1[1].metric("累计赎回额", money(kpi["redemption"]))
-metric_row_1[2].metric("累计净流入", money(kpi["net_flow"]))
-metric_row_2 = st.columns(3)
-metric_row_2[0].metric("最新期末保有", money(kpi["aum"]))
-metric_row_2[1].metric("合作总行", f"{kpi['banks']:,} 家")
-metric_row_2[2].metric("活跃分支机构", f"{kpi['branches']:,} 家")
 
 tab_history, tab_product, tab_profile, tab_opportunity, tab_strategy, tab_quality = st.tabs(
     ["历史经营分析", "产品 × 渠道", "经营画像", "增长机会", "战略情景", "数据质量"]
