@@ -315,9 +315,10 @@ def scenario_interval_figure(
 
 def compact_dataframe(data, primary_columns: list[str] | None = None, **kwargs) -> None:
     """Show at most five columns initially; remaining fields stay available in the table column chooser."""
+    kwargs.setdefault("use_container_width", True)
     columns = list(data.columns) if hasattr(data, "columns") else []
     if len(columns) <= 5:
-        st.dataframe(data, use_container_width=True, **kwargs)
+        st.dataframe(data, **kwargs)
         return
     visible = [
         column for column in (primary_columns or columns[:5])
@@ -328,12 +329,7 @@ def compact_dataframe(data, primary_columns: list[str] | None = None, **kwargs) 
     for column in hidden:
         config.setdefault(column, None)
     kwargs.setdefault("column_order", [*visible, *hidden])
-    st.dataframe(
-        data,
-        use_container_width=True,
-        column_config=config,
-        **kwargs,
-    )
+    st.dataframe(data, column_config=config, **kwargs)
 
 
 def filter_scope(
