@@ -1,18 +1,24 @@
 from __future__ import annotations
 
+import importlib
 import pandas as pd
 import plotly.express as px
 import streamlit as st
 
-from src.analytics import (
-    create_labels,
-    grouped_performance,
-    kpi_summary,
-    monthly_trend,
-    opportunity_table,
-    organization_performance,
-    scenario_projection,
-)
+# Streamlit may rerun app.py in a warm process after pulling a GitHub commit.
+# Explicitly reload the analytics module so newly added functions are not hidden
+# behind Python's cached src.analytics module from an earlier app revision.
+import src.analytics as channel_analytics
+channel_analytics = importlib.reload(channel_analytics)
+
+create_labels = channel_analytics.create_labels
+grouped_performance = channel_analytics.grouped_performance
+kpi_summary = channel_analytics.kpi_summary
+monthly_trend = channel_analytics.monthly_trend
+opportunity_table = channel_analytics.opportunity_table
+organization_performance = channel_analytics.organization_performance
+scenario_projection = channel_analytics.scenario_projection
+
 from src.data_io import validate_and_clean
 from src.demo_data import make_demo_data
 
