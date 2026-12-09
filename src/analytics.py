@@ -550,6 +550,132 @@ def create_labels(df: pd.DataFrame, dimension: str = "province") -> pd.DataFrame
     return perf.sort_values("sales_amount", ascending=False).reset_index(drop=True)
 
 
+def opportunity_levers(df: pd.DataFrame, dimension: str = "bank") -> pd.DataFrame:
+    """Return executable growth directions per object, independent of the composite score."""
+    _check_dimension(dimension)
+    if df.empty or dimension not in df.columns:
+        return pd.DataFrame()
+    records = []
+    org_columns = _org_keys(df)
+    branch_counts = pd.Series({
+        entity: part[org_columns].drop_duplicates().shape[0] if org_columns else 0
+        for entity, part in df.groupby(dimension, dropna=False)
+    }, dtype=float)
+    median_branches = float(branch_counts.median()) if len(branch_counts) else 0.0
+    customer_dimensions = [c for c in CUSTOMER_DIMENSIONS if c in df.columns and df[c].notna().any()]
+
+    for entity, part in df.groupby(dimension, dropna=False):
+        sales = float(part.sales_amount.sum())
+        net = float(part.net_flow.sum())
+        redemption = float(part.redemption_amount.sum())
+        flow_rate = net / sales if sales > 0 else np.nan
+        redemption_rate = redemption / sales if sales > 0 else np.nan
+        paths = part[_org_keys(part)].drop_duplicates().shape[0] if _org_keys(part) else 0
+        recent = scenario_reference(part)
+        growth = recent.get("sales_yoy", np.nan)
+        mix = part.groupby("product_type").sales_amount.sum()
+        mix_share = mix / float(mix.sum()) if float(mix.sum()) else mix * 0
+        hhi = float((mix_share ** 2).sum())
+        max_share = float(mix_share.max()) if len(mix_share) else 0.0
+
+        if customer_dimensions:
+            customer_field = "customer_segment" if "customer_segment" in customer_dimensions else customer_dimensions[0]
+            segment_count = part[customer_field].dropna().nunique()
+            if segment_count >= 2:
+                customer_fact = f"已覆盖 {segment_count} 个{customer_field}类别；当前数据可观察销售和净流入分布"
+                customer_action = "按客群规模、资产层级、风险承受能力和现有持仓分层；识别低渗透客群，设计差异化投教、产品组合和客户陪伴"
+                customer_kpi = "客群覆盖率、活跃客户率、客群净流入、客群保有、分层转化率"
+            else:
+                customer_fact = "目前只识别到单一客群类别，无法进行有效分层比较"
+                customer_action = "先完善客群分类和聚合客户规模数据，再判断深耕重点"
+                customer_kpi = "客群字段完整率、客群数、客群保有"
+            records.append({
+                dimension: entity, "发力方向": "客群深耕", "建议优先级": "P2",
+                "经营依据": customer_fact,
+                "具体动作": customer_action,
+                "核心监控指标": customer_kpi,
+                "前置条件": "仅使用经授权的聚合客群数据；补充客群规模 / 资产 / 风险偏好后再量化渗透空间",
+            })
+        else:
+            records.append({
+                dimension: entity, "发力方向": "客群深耕（待补数据）", "建议优先级": "P2",
+                "经营依据": "缺少客群分类和客群规模字段，不能判断哪类客户存在渗透空间",
+                "具体动作": "补充经授权的客群数量、资产分层、风险偏好、客户来源和活跃客户字段",
+                "核心监控指标": "客群字段完整率、客群数、客群净流入、客群保有、分层转化率",
+                "前置条件": "先补充脱敏聚合数据，禁止使用客户姓名、证件号、手机号等直接身份信息",
+            })
+
+        if paths < median_branches:
+            channel_why = f"实际产生销售的组织路径 {paths} 个，低于当前同组中位数 {median_branches:.0f} 个"
+            channel_action = "先核实银行有效可售网点和准入范围，再选择客群基础较好、人员覆盖可达的网点开展小范围试点"
+            channel_priority = "P1"
+        else:
+            channel_why = f"已有销售组织路径 {paths} 个，不宜只追求铺点；应识别低效网点和高产网点差异"
+            channel_action = "复制高产网点的产品、客户经理和活动打法；对连续低产网点做复盘后再决定资源"
+            channel_priority = "P2"
+        records.append({
+            dimension: entity, "发力方向": "渠道扩展与网点提效", "建议优先级": channel_priority,
+            "经营依据": channel_why,
+            "具体动作": channel_action,
+            "核心监控指标": "有效可售网点数、活跃网点率、单网点销售、单网点净流入、试点转化率",
+            "前置条件": "必须取得银行可售网点 / 准入 / 客户经理覆盖资料；当前活跃路径不等于全部可拓展网点",
+        })
+
+        if hhi >= 0.35 or max_share >= 0.60:
+            product_why = f"产品类型 HHI={hhi:.2f}，最大类型销售占比 {max_share:.1%}，集中度较高"
+            product_action = "按银行客群和准入情况评估产品货架缺口；用固收 / 权益 / 指数 / 养老等产品线建立互补组合，不以简单平均铺产品作为目标"
+            product_priority = "P1"
+        else:
+            product_why = f"产品类型 HHI={hhi:.2f}，最大类型占比 {max_share:.1%}，当前未触发集中度规则"
+            product_action = "检查产品结构是否匹配客群需求及市场环境，优先测试有客户需求证据且银行准入完备的补充品类"
+            product_priority = "P2"
+        records.append({
+            dimension: entity, "发力方向": "优化产品结构", "建议优先级": product_priority,
+            "经营依据": product_why,
+            "具体动作": product_action,
+            "核心监控指标": "各类型销售 / 净流入 / 保有占比、产品覆盖、单产品赎回率",
+            "前置条件": "需要产品准入清单、产品业绩与风险等级、客户需求证据和适当性审核",
+        })
+
+        if net < 0 or (pd.notna(flow_rate) and flow_rate < 0.05):
+            retention_why = f"累计净流入 {net:,.0f}，净流入率 {flow_rate:.1%}" if pd.notna(flow_rate) else "销售基数为零，无法计算净流入率"
+            retention_action = "按产品和客群拆解赎回来源，开展原因归因、投后陪伴和持有行为分析；建立大额赎回预警机制"
+            retention_priority = "P1"
+        else:
+            retention_why = f"累计净流入率 {flow_rate:.1%}，当前未触发净流出规则"
+            retention_action = "持续监测客户持有期限、赎回时点和净流入贡献，保持销售质量"
+            retention_priority = "P2"
+        records.append({
+            dimension: entity, "发力方向": "提升留存与保有质量", "建议优先级": retention_priority,
+            "经营依据": retention_why,
+            "具体动作": retention_action,
+            "核心监控指标": "赎回率、净流入率、期末保有变化、持有期限分布、预警客户占比",
+            "前置条件": "补充客户持有期限 / 赎回原因 / 保有变化拆解；不得把净流入等同于基金投资收益",
+        })
+
+        if pd.notna(growth) and growth > 0 and net > 0:
+            scale_why = f"最近12个月销售同比 {growth:.1%} 且累计净流入为正"
+            scale_action = "筛选高增长的总行 / 省份 / 分支行及其产品组合，按相同客群和准入条件复制试点，分阶段配置人力"
+            scale_priority = "P2"
+        else:
+            scale_why = "当前尚未同时观察到正向销售增长和正净流入"
+            scale_action = "先改善增长和资金留存质量，暂不依据规模差距直接扩大资源"
+            scale_priority = "P3"
+        records.append({
+            dimension: entity, "发力方向": "复制已验证增长", "建议优先级": scale_priority,
+            "经营依据": scale_why,
+            "具体动作": scale_action,
+            "核心监控指标": "近12个月销售同比、净流入、试点复用率、边际资源产出",
+            "前置条件": "增长与净流入连续两个复盘周期达到门槛后再扩大投入",
+        })
+
+    priority_rank = {"P1": 0, "P2": 1, "P3": 2}
+    return pd.DataFrame(records).assign(
+        _rank=lambda x: x["建议优先级"].map(priority_rank)
+    ).sort_values(["_rank", dimension, "发力方向"]).drop(columns="_rank").reset_index(drop=True)
+
+
+
 def opportunity_table(df: pd.DataFrame, dimension: str = "province") -> pd.DataFrame:
     """Peer-relative screening score; not addressable market or revenue potential."""
     _check_dimension(dimension)
