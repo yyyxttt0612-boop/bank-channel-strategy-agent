@@ -395,6 +395,13 @@ def build_monthly_onepager_pdf(
 ) -> bytes:
     """Create an A4 portrait one-page operating review PDF with vector charts and decision log."""
     pdfmetrics.registerFont(UnicodeCIDFont("STSong-Light"))
+    pdfmetrics.registerFontFamily(
+        "STSong-Light",
+        normal="STSong-Light",
+        bold="STSong-Light",
+        italic="STSong-Light",
+        boldItalic="STSong-Light",
+    )
     buffer = io.BytesIO()
     page_width, page_height = A4
     doc = SimpleDocTemplate(
