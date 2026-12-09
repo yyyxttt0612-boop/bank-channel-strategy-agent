@@ -313,6 +313,29 @@ def scenario_interval_figure(
     return fig
 
 
+def compact_dataframe(data, primary_columns: list[str] | None = None, **kwargs) -> None:
+    """Show at most five columns initially; remaining fields stay available in the table column chooser."""
+    columns = list(data.columns) if hasattr(data, "columns") else []
+    if len(columns) <= 5:
+        st.dataframe(data, use_container_width=True, **kwargs)
+        return
+    visible = [
+        column for column in (primary_columns or columns[:5])
+        if column in columns
+    ][:5]
+    hidden = [column for column in columns if column not in visible]
+    config = dict(kwargs.pop("column_config", {}) or {})
+    for column in hidden:
+        config.setdefault(column, None)
+    kwargs.setdefault("column_order", [*visible, *hidden])
+    st.dataframe(
+        data,
+        use_container_width=True,
+        column_config=config,
+        **kwargs,
+    )
+
+
 def filter_scope(
     data: pd.DataFrame,
     bank: str | None = None,
@@ -952,12 +975,12 @@ with tab_history:
         latest_view = display_comparison_table(latest_compare).rename(
             columns={"较上期变化率": "环比变化率", "同比变化率": "同比变化率"}
         )
-        st.dataframe(latest_view, use_container_width=True, hide_index=True)
+        compact_dataframe(latest_view, use_container_width=True, hide_index=True)
         st.caption("最新月份环比比较上一个自然月，同比比较去年同一个自然月。若上年同期或上月数据缺失，会显示“样本不足”。")
 
     with st.expander("查看所选统计期间与上期、去年同期的整体比较"):
         selected_compare = compare_periods(history_scope, start_date, end_date)
-        st.dataframe(display_comparison_table(selected_compare), use_container_width=True, hide_index=True)
+        compact_dataframe(display_comparison_table(selected_compare), use_container_width=True, hide_index=True)
         st.caption("所选期间与紧邻的同长度期间、去年同一日历期间比较；保有比较使用各比较期末可获得的最新快照。")
 
     left, right = st.columns([1.15, 1])
@@ -1049,10 +1072,10 @@ with tab_history:
                 org_compare_source["month"].max(),
                 org_compare_source["month"].max(),
             )
-            st.dataframe(display_comparison_table(month_compare), use_container_width=True, hide_index=True)
+            compact_dataframe(display_comparison_table(month_compare), use_container_width=True, hide_index=True)
             selected_org_compare = compare_periods(org_compare_source, start_date, end_date)
             st.markdown("**所选期间与上期、去年同期比较**")
-            st.dataframe(display_comparison_table(selected_org_compare), use_container_width=True, hide_index=True)
+            compact_dataframe(display_comparison_table(selected_org_compare), use_container_width=True, hide_index=True)
 
         chart_col, rank_col = st.columns([1.05, 1])
         with chart_col:
@@ -1091,7 +1114,7 @@ with tab_history:
                 organization_performance(org_data).sort_values("sales_amount", ascending=False)
             )
             if not branch_table.empty:
-                st.dataframe(branch_table, use_container_width=True, hide_index=True)
+                compact_dataframe(branch_table, use_container_width=True, hide_index=True)
                 st.download_button(
                     "下载当前组织范围 CSV", branch_table.to_csv(index=False).encode("utf-8-sig"),
                     file_name="organization_performance.csv", mime="text/csv",
@@ -1175,14 +1198,14 @@ with tab_product:
             subset=["组合净流入率"],
             color=[COLOR_WARNING, COLOR_QUALITY], vmin=-1, vmax=1,
         )
-        st.dataframe(fit_default, use_container_width=True, hide_index=True)
+        compact_dataframe(fit_default, use_container_width=True, hide_index=True)
         with st.expander("展开组合明细的其他经营字段与建议动作"):
             fit_detail = fit_view.copy()
             for column in ["本行销售占比", "组合净流入率", "组合赎回率"]:
                 fit_detail[column] = fit_detail[column].map(
                     lambda value: f"{value:.1%}" if pd.notna(value) else "样本不足"
                 )
-            st.dataframe(fit_detail, use_container_width=True, hide_index=True)
+            compact_dataframe(fit_detail, use_container_width=True, hide_index=True)
         st.caption(
             "判读规则是内部筛查线索：至少观察3个月；本行销售占比达到20%视作较高贡献；"
             "占比不高但净流入率高于本行整体至少5个百分点时列为补充组合候选。"
@@ -1195,10 +1218,17 @@ with tab_product:
     dimension = "product_type" if product_dimension == "产品类型" else "product"
     product_perf = grouped_performance(product_data, dimension)
     if not product_perf.empty:
+        product_plot = product_perf.copy()
+        product_plot["sales_yi"] = product_plot["sales_amount"] / 100_000_000
         product_fig = px.bar(
-            product_perf.sort_values("sales_amount"), x="sales_amount", y=dimension,
-            orientation="h", color="net_flow_rate", color_continuous_scale="RdYlGn",
-            labels={"sales_amount": "累计销售额", dimension: product_dimension, "net_flow_rate": "累计净流入率"},
+            product_plot.sort_values("sales_amount"), x="sales_yi", y=dimension,
+            orientation="h", color="net_flow_rate",
+            color_continuous_scale=["#e8f1ee", COLOR_QUALITY],
+            labels={
+                "sales_yi": "累计销售额（亿元）",
+                dimension: product_dimension,
+                "net_flow_rate": "累计净流入率",
+            },
             hover_data=["net_flow", "latest_aum", "branches"],
         )
         product_fig.update_layout(
@@ -1207,7 +1237,7 @@ with tab_product:
         )
         st.plotly_chart(product_fig, use_container_width=True)
         with st.expander("查看产品经营明细"):
-            st.dataframe(display_performance_table(product_perf), use_container_width=True, hide_index=True)
+            compact_dataframe(display_performance_table(product_perf), use_container_width=True, hide_index=True)
 
     st.markdown("#### 总行内产品类型销售结构")
     st.caption("下图显示各合作总行内部的产品类型销售占比，便于看出产品组合是否过度集中；它不是产品适配度评分。")
@@ -1428,7 +1458,7 @@ with tab_profile:
                     st.caption("客户人数为最新聚合快照，销售额为所选期间累计值；单客销售额用于观察相对经营贡献，不等于客户资产或盈利能力。")
                 else:
                     st.warning("当前只有带客群标签的销售记录，没有客户人数快照。下表只能解释客群销售贡献，不能解释客户人数占比、渗透率或客群空间。")
-                st.dataframe(customer_table, use_container_width=True, hide_index=True)
+                compact_dataframe(customer_table, use_container_width=True, hide_index=True)
 
         with st.expander("画像规则、数据依据与边界"):
             st.write("- 规模贡献：累计销售额和销售贡献占比的同组相对位置。")
@@ -1446,7 +1476,7 @@ with tab_profile:
                 "请只上传经授权的聚合客群数据。不要上传客户姓名、证件号、手机号、账号等直接身份信息。"
             )
         with st.expander("查看同组画像全量清单 / 下载"):
-            st.dataframe(
+            compact_dataframe(
                 display_performance_table(profiles.sort_values("sales_amount", ascending=False)),
                 use_container_width=True, hide_index=True,
             )
@@ -1540,7 +1570,7 @@ with tab_opportunity:
                     roi_view["渠道 ROI"] = roi_view["渠道 ROI"].map(
                         lambda value: f"{value:+.1%}" if pd.notna(value) else "成本为0，无法计算"
                     )
-                    st.dataframe(roi_view, use_container_width=True, hide_index=True)
+                    compact_dataframe(roi_view, use_container_width=True, hide_index=True)
                     st.caption(
                         f"匹配期间：{roi_by_bank['period_start'].min():%Y-%m} 至 "
                         f"{roi_by_bank['period_end'].max():%Y-%m}。"
@@ -1614,7 +1644,7 @@ with tab_opportunity:
                     if name in roi_lookup.index else "未匹配"
                 )
             )
-        st.dataframe(focus_view, use_container_width=True, hide_index=True)
+        compact_dataframe(focus_view, use_container_width=True, hide_index=True)
         st.caption(
             "按当前样本内的相对评分排序，只用于确定先核查谁；建议动作结合对象自身信号排序。"
             "这不是外部市场潜力排名，也不代表自动批准资源投入。"
@@ -1691,7 +1721,7 @@ with tab_opportunity:
             )
             part_fig.update_layout(height=250, margin=dict(t=10, l=10, r=25, b=10))
             st.plotly_chart(part_fig, use_container_width=True)
-            st.dataframe(component_view, use_container_width=True, hide_index=True)
+            compact_dataframe(component_view, use_container_width=True, hide_index=True)
 
         entity_levers = levers[levers[opp_dimension].astype(str) == selected_opp_name].copy()
         if not entity_levers.empty:
@@ -1741,7 +1771,7 @@ with tab_opportunity:
             )
 
         with st.expander("查看所有对象 × 发力方向矩阵"):
-            st.dataframe(levers, use_container_width=True, hide_index=True)
+            compact_dataframe(levers, use_container_width=True, hide_index=True)
             st.download_button(
                 "下载对象化发力方向 CSV", levers.to_csv(index=False).encode("utf-8-sig"),
                 file_name="growth_lever_actions.csv", mime="text/csv",
@@ -1764,7 +1794,7 @@ with tab_opportunity:
                 subset=["近12个月净流入率"],
                 color=[COLOR_WARNING, COLOR_QUALITY], vmin=-1, vmax=1,
             )
-            st.dataframe(compact_styler, use_container_width=True, hide_index=True)
+            compact_dataframe(compact_styler, use_container_width=True, hide_index=True)
             with st.expander("展开其他评分因子与经营依据"):
                 view_cols = [
                     opp_dimension, "opportunity_score", "priority", "scale_gap_score",
@@ -1772,7 +1802,7 @@ with tab_opportunity:
                     "sales_amount", "net_flow", "latest_aum", "branches",
                     "growth_data_status", "interpretation", "hard_gate_status",
                 ]
-                st.dataframe(opps[view_cols], use_container_width=True, hide_index=True)
+                compact_dataframe(opps[view_cols], use_container_width=True, hide_index=True)
             st.download_button(
                 "下载机会评分清单 CSV", opps.to_csv(index=False).encode("utf-8-sig"),
                 file_name="growth_opportunities.csv", mime="text/csv",
@@ -1820,7 +1850,7 @@ with tab_strategy:
             {"指标": "月度销售环比波动（标准差）", "当前观察值": f"{ref['sales_mom_volatility']:.1%}" if pd.notna(ref["sales_mom_volatility"]) else "样本不足"},
             {"指标": "月度净流入环比波动（标准差）", "当前观察值": f"{ref['net_flow_mom_volatility']:.1%}" if pd.notna(ref["net_flow_mom_volatility"]) else "样本不足"},
         ])
-        st.dataframe(basis, use_container_width=True, hide_index=True)
+        compact_dataframe(basis, use_container_width=True, hide_index=True)
         if ref["months_in_recent_window"] < 12:
             st.warning("最近12个月窗口尚未覆盖完整12个月，当前经营基数不完整；不建议据此制定年度增长承诺。")
         if not ref["has_24m_comparison"]:
@@ -1884,7 +1914,7 @@ with tab_strategy:
     if verified_count:
         st.success(f"已将 {verified_count} 条已核验并量化的外部信号纳入情景；另有 {max(signal_count - verified_count, 0)} 条未纳入。")
         with st.expander("查看纳入情景的外部信号"):
-            st.dataframe(verified_signals, use_container_width=True, hide_index=True)
+            compact_dataframe(verified_signals, use_container_width=True, hide_index=True)
     elif signal_count:
         st.warning(
             f"当前有 {signal_count} 条外部信号，但均未完成影响量化。它们作为事实线索展示，不会自动调整增长率。"
@@ -2009,7 +2039,7 @@ with tab_strategy:
             "乐观假设": "采用外部信号的乐观影响值，且需经营数据验证传导",
         },
     ]
-    st.dataframe(pd.DataFrame(scenario_driver_rows), use_container_width=True, hide_index=True)
+    compact_dataframe(pd.DataFrame(scenario_driver_rows), use_container_width=True, hide_index=True)
     st.caption("情景假设同时参考历史趋势、月度波动、渠道和产品集中度、客群 / 资源数据可得性及外部信号。未完成量化的外部事实不会直接改变增长参数。")
 
     years = st.slider("推演年数", 2, 3, 3, key="strategy_years")
@@ -2134,7 +2164,7 @@ with tab_strategy:
                 "base_window": "推演基数窗口",
                 "base_months": "基数覆盖月份",
             })
-            st.dataframe(projection_view, use_container_width=True, hide_index=True)
+            compact_dataframe(projection_view, use_container_width=True, hide_index=True)
 
     st.markdown("#### 第四步｜三年战略路线图")
     strategy_plan = pd.DataFrame([
@@ -2148,7 +2178,7 @@ with tab_strategy:
          "第二年｜修复": "复制高质量增长组合；推进总行级联合经营、特色客群服务和分支行覆盖",
          "第三年｜重配": "固化重点银行战略合作机制；建设持续客群运营、投研陪伴和产品组合能力"},
     ])
-    st.dataframe(strategy_plan, use_container_width=True, hide_index=True)
+    compact_dataframe(strategy_plan, use_container_width=True, hide_index=True)
 
     st.markdown("#### 战略发力矩阵｜按经营抓手拆解")
     strategy_pillars = pd.DataFrame([
@@ -2188,7 +2218,7 @@ with tab_strategy:
             "复盘指标": "渠道 / 活动费用、投入工时、单位获客成本、单位净流入成本、合规事件",
         },
     ])
-    st.dataframe(strategy_pillars, use_container_width=True, hide_index=True)
+    compact_dataframe(strategy_pillars, use_container_width=True, hide_index=True)
 
     st.markdown("#### 第五步｜回接前置机会与执行优先级")
     strategy_dimension_label = st.selectbox(
@@ -2202,7 +2232,7 @@ with tab_strategy:
     if not strategy_opps.empty:
         focus = strategy_opps.head(5).copy()
         st.markdown("**当前历史经营数据下优先核查的对象**")
-        st.dataframe(
+        compact_dataframe(
             focus[[
                 strategy_dimension, "opportunity_score", "priority",
                 "momentum_score", "flow_quality_score", "interpretation",
@@ -2212,7 +2242,7 @@ with tab_strategy:
         best_entities = set(focus[strategy_dimension].astype(str))
         best_levers = strategy_levers[strategy_levers[strategy_dimension].astype(str).isin(best_entities)]
         st.markdown("**对应的具体发力方向**")
-        st.dataframe(
+        compact_dataframe(
             best_levers[[strategy_dimension, "发力方向", "建议优先级", "具体动作", "核心监控指标"]],
             use_container_width=True, hide_index=True,
         )
@@ -2317,7 +2347,7 @@ with tab_quality:
         "完整率": [float(df[col].notna().mean()) if col in df.columns else 0.0 for col in all_fields],
     })
     completeness["完整率"] = completeness["完整率"].map(lambda v: f"{v:.1%}")
-    st.dataframe(completeness, use_container_width=True, hide_index=True)
+    compact_dataframe(completeness, use_container_width=True, hide_index=True)
 
     st.markdown("#### 期末保有勾稽")
     bridge = aum_bridge_reconciliation(df)
@@ -2331,7 +2361,7 @@ with tab_quality:
             {"勾稽项目": "实际期末保有", "金额": money(bridge["observed_end_aum"])},
             {"勾稽项目": "勾稽差额（实际 - 计算）", "金额": money(bridge["difference"])},
         ])
-        st.dataframe(bridge_view, use_container_width=True, hide_index=True)
+        compact_dataframe(bridge_view, use_container_width=True, hide_index=True)
         st.caption(
             f"口径：{bridge['latest_month']:%Y-%m}，覆盖 {bridge['complete_rows']:,} 行。"
             "公式：期末保有 = 期初保有 + 净流入 + 投资损益 + 其他调整。"
