@@ -617,6 +617,119 @@ def create_labels(df: pd.DataFrame, dimension: str = "province") -> pd.DataFrame
     return perf.sort_values("sales_amount", ascending=False).reset_index(drop=True)
 
 
+
+def product_channel_fit(df: pd.DataFrame) -> pd.DataFrame:
+    """Screen observed bank × product-type operating combinations; not true demand fit."""
+    required = {"bank", "product_type", "month", "sales_amount", "redemption_amount", "net_flow", "end_aum"}
+    if df.empty or not required.issubset(df.columns):
+        return pd.DataFrame()
+
+    keys = ["bank", "product_type"]
+    out = df.groupby(keys, as_index=False, dropna=False).agg(
+        sales_amount=("sales_amount", "sum"),
+        redemption_amount=("redemption_amount", "sum"),
+        net_flow=("net_flow", "sum"),
+        active_months=("month", "nunique"),
+    )
+
+    # Count complete organization paths, not branch names alone.
+    org_columns = [c for c in _org_keys(df) if c not in keys]
+    if org_columns:
+        branch_counts = (
+            df[[*keys, *org_columns]].drop_duplicates()
+            .groupby(keys, as_index=False, dropna=False).size()
+            .rename(columns={"size": "active_branch_count"})
+        )
+        out = out.merge(branch_counts, on=keys, how="left")
+    else:
+        out["active_branch_count"] = 0
+
+    latest = _latest_aum_rows(df)
+    aum = latest.groupby(keys, as_index=False, dropna=False)["end_aum"].sum().rename(
+        columns={"end_aum": "latest_aum"}
+    )
+    out = out.merge(aum, on=keys, how="left")
+
+    bank_totals = df.groupby("bank", as_index=False, dropna=False).agg(
+        bank_sales=("sales_amount", "sum"),
+        bank_net_flow=("net_flow", "sum"),
+    )
+    out = out.merge(bank_totals, on="bank", how="left")
+    out["sales_share_in_bank"] = np.where(
+        out.bank_sales > 0, out.sales_amount / out.bank_sales, np.nan
+    )
+    out["bank_net_flow_rate"] = np.where(
+        out.bank_sales > 0, out.bank_net_flow / out.bank_sales, np.nan
+    )
+    out["net_flow_rate"] = np.where(
+        out.sales_amount > 0, out.net_flow / out.sales_amount, np.nan
+    )
+    out["redemption_rate"] = np.where(
+        out.sales_amount > 0, out.redemption_amount / out.sales_amount, np.nan
+    )
+
+    latest_month = pd.Timestamp(df.month.max()).to_period("M").to_timestamp()
+    recent_start = latest_month - pd.DateOffset(months=11)
+    prior_start = recent_start - pd.DateOffset(months=12)
+    recent = (
+        df[df.month.between(recent_start, latest_month)]
+        .groupby(keys, as_index=False, dropna=False)["sales_amount"].sum()
+        .rename(columns={"sales_amount": "recent_12m_sales"})
+    )
+    prior = (
+        df[df.month.between(prior_start, recent_start - pd.DateOffset(months=1))]
+        .groupby(keys, as_index=False, dropna=False)["sales_amount"].sum()
+        .rename(columns={"sales_amount": "prior_12m_sales"})
+    )
+    out = out.merge(recent, on=keys, how="left").merge(prior, on=keys, how="left")
+    out[["recent_12m_sales", "prior_12m_sales"]] = out[
+        ["recent_12m_sales", "prior_12m_sales"]
+    ].fillna(0)
+    out["sales_growth_12m"] = np.where(
+        out.prior_12m_sales > 0,
+        out.recent_12m_sales / out.prior_12m_sales - 1,
+        np.nan,
+    )
+
+    signals = []
+    actions = []
+    for row in out.itertuples(index=False):
+        share = float(row.sales_share_in_bank) if pd.notna(row.sales_share_in_bank) else 0.0
+        flow_rate = float(row.net_flow_rate) if pd.notna(row.net_flow_rate) else np.nan
+        bank_flow_rate = float(row.bank_net_flow_rate) if pd.notna(row.bank_net_flow_rate) else np.nan
+        if int(row.active_months) < 3:
+            signal = "样本偏少｜暂不判断"
+            action = "先连续观察至少3个月的销售、赎回和净流入，再判断是否扩大或调整"
+        elif share >= 0.20 and pd.notna(flow_rate) and flow_rate <= 0:
+            signal = "规模贡献较高｜净流入承压"
+            action = "优先拆解该组合的赎回来源、客户持有行为和产品表现，先修复资金质量"
+        elif share >= 0.20 and pd.notna(flow_rate) and flow_rate > 0:
+            signal = "核心经营组合｜净流入为正"
+            action = "维护现有准入和重点网点，复盘有效客群与销售打法，关注保有持续性"
+        elif (
+            pd.notna(flow_rate) and pd.notna(bank_flow_rate)
+            and flow_rate >= bank_flow_rate + 0.05
+        ):
+            signal = "补充组合候选｜净流入率领先本行"
+            action = "核验产品准入、客群需求和风险适配后做小范围试点，不直接推断为未开发市场"
+        else:
+            signal = "经营表现待验证"
+            action = "结合可售产品清单、客户需求、产品业绩和网点覆盖，判断是需求不足还是渠道限制"
+
+        signals.append(signal)
+        actions.append(action)
+
+    out["operating_signal"] = signals
+    out["suggested_action"] = actions
+    out["interpretation_boundary"] = (
+        "仅依据已发生销售、赎回、净流入、保有和活跃组织路径形成经营线索；"
+        "不是客户需求、产品适当性或市场潜力的直接测量"
+    )
+    return out.sort_values(
+        ["bank", "sales_share_in_bank", "sales_amount"],
+        ascending=[True, False, False],
+    ).reset_index(drop=True)
+
 def opportunity_levers(df: pd.DataFrame, dimension: str = "bank") -> pd.DataFrame:
     """Create object-specific growth levers using segment, channel, product and retention evidence."""
     _check_dimension(dimension)
