@@ -1149,11 +1149,6 @@ with tab_opportunity:
         '<div class="section-note">总分只用于筛选优先核查对象；真正的策略要看每个对象的短板、优势和数据证据，不同对象可以有不同发力方向。</div>',
         unsafe_allow_html=True,
     )
-    render_management_alerts(
-        df,
-        ["资源投入产出不可衡量"],
-        "资源投入产出需要补齐的数据",
-    )
     st.warning(
         "内部机会分不等于市场容量或可实现收入。低销售额、少网点只是差距线索；"
         "客群深耕、网点扩展和产品优化还需准入、客群规模、可售范围和资源成本验证。"
@@ -1249,6 +1244,18 @@ with tab_opportunity:
                             + "、".join(unmatched)
                             + "。请统一总行名称 / 编码后再比较。"
                         )
+
+    if roi_by_bank.empty:
+        render_management_alerts(
+            df,
+            ["资源投入产出不可衡量"],
+            "资源投入产出需要补齐的数据",
+        )
+    else:
+        st.caption(
+            "当前已载入费用归因数据并计算总行级 ROI；"
+            "增长机会相对分数仍保持原口径，不与 ROI 分数混加。"
+        )
 
     opps = opportunity_table(df, opp_dimension)
     levers = opportunity_levers(df, opp_dimension)
