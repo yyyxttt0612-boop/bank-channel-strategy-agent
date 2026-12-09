@@ -1196,76 +1196,76 @@ decision_specs = [
         },
     ]
     for decision in decision_specs:
-    st.session_state.setdefault(
-        f"decision_choice_{decision['key']}", decision["options"][1]
-    )
-    st.session_state.setdefault(
-        f"decision_owner_{decision['key']}", "渠道运营岗（待会议确认）"
-    )
-    st.session_state.setdefault(f"decision_due_{decision['key']}", "")
-    st.session_state.setdefault(f"decision_status_{decision['key']}", "待部门确认")
+        st.session_state.setdefault(
+            f"decision_choice_{decision['key']}", decision["options"][1]
+        )
+        st.session_state.setdefault(
+            f"decision_owner_{decision['key']}", "渠道运营岗（待会议确认）"
+        )
+        st.session_state.setdefault(f"decision_due_{decision['key']}", "")
+        st.session_state.setdefault(f"decision_status_{decision['key']}", "待部门确认")
 
-if not st.session_state.get("home_decisions_editing", False):
-    if st.button("编辑会议决策", key="edit_home_decisions"):
-        st.session_state["home_decisions_editing"] = True
-        st.rerun()
-    for decision in decision_specs:
-        with st.container(border=True):
-            st.markdown(f"**{decision['title']}**")
-            st.write(f"当前依据：{decision['basis']}")
-            st.caption(f"建议方案：{decision['recommendation']}")
-            saved_choice = st.session_state[f"decision_choice_{decision['key']}"]
-            saved_owner = st.session_state[f"decision_owner_{decision['key']}"]
-            saved_due = st.session_state[f"decision_due_{decision['key']}"] or "待排期"
-            saved_status = st.session_state[f"decision_status_{decision['key']}"]
-            st.markdown(
-                f"**会议结论：** {saved_choice}  ｜  **责任人：** {saved_owner}  ｜  "
-                f"**计划完成：** {saved_due}  ｜  **状态：** {saved_status}"
-            )
-else:
-    with st.form("home_decisions_edit_form"):
+    if not st.session_state.get("home_decisions_editing", False):
+        if st.button("编辑会议决策", key="edit_home_decisions"):
+            st.session_state["home_decisions_editing"] = True
+            st.rerun()
         for decision in decision_specs:
-            st.markdown(f"**{decision['title']}**")
-            st.caption(f"当前依据：{decision['basis']}；建议：{decision['recommendation']}")
-            st.selectbox(
-                "会议结论", decision["options"],
-                index=decision["options"].index(
-                    st.session_state[f"decision_choice_{decision['key']}"]
-                ),
-                key=f"decision_choice_{decision['key']}",
-            )
-            owner_col, due_col, status_col = st.columns([1.2, 1, 1])
-            owner_col.text_input(
-                "牵头责任人 / 部门",
-                key=f"decision_owner_{decision['key']}",
-            )
-            due_col.text_input(
-                "计划完成日期", placeholder="YYYY-MM-DD",
-                key=f"decision_due_{decision['key']}",
-            )
-            status_options = ["待部门确认", "已同意", "修改后同意", "暂缓"]
-            current_status = st.session_state[f"decision_status_{decision['key']}"]
-            status_col.selectbox(
-                "决策状态", status_options,
-                index=status_options.index(current_status),
-                key=f"decision_status_{decision['key']}",
-            )
-        save_decisions = st.form_submit_button("保存会议记录")
-    if save_decisions:
-        st.session_state["home_decisions_editing"] = False
-        st.rerun()
+            with st.container(border=True):
+                st.markdown(f"**{decision['title']}**")
+                st.write(f"当前依据：{decision['basis']}")
+                st.caption(f"建议方案：{decision['recommendation']}")
+                saved_choice = st.session_state[f"decision_choice_{decision['key']}"]
+                saved_owner = st.session_state[f"decision_owner_{decision['key']}"]
+                saved_due = st.session_state[f"decision_due_{decision['key']}"] or "待排期"
+                saved_status = st.session_state[f"decision_status_{decision['key']}"]
+                st.markdown(
+                    f"**会议结论：** {saved_choice}  ｜  **责任人：** {saved_owner}  ｜  "
+                    f"**计划完成：** {saved_due}  ｜  **状态：** {saved_status}"
+                )
+    else:
+        with st.form("home_decisions_edit_form"):
+            for decision in decision_specs:
+                st.markdown(f"**{decision['title']}**")
+                st.caption(f"当前依据：{decision['basis']}；建议：{decision['recommendation']}")
+                st.selectbox(
+                    "会议结论", decision["options"],
+                    index=decision["options"].index(
+                        st.session_state[f"decision_choice_{decision['key']}"]
+                    ),
+                    key=f"decision_choice_{decision['key']}",
+                )
+                owner_col, due_col, status_col = st.columns([1.2, 1, 1])
+                owner_col.text_input(
+                    "牵头责任人 / 部门",
+                    key=f"decision_owner_{decision['key']}",
+                )
+                due_col.text_input(
+                    "计划完成日期", placeholder="YYYY-MM-DD",
+                    key=f"decision_due_{decision['key']}",
+                )
+                status_options = ["待部门确认", "已同意", "修改后同意", "暂缓"]
+                current_status = st.session_state[f"decision_status_{decision['key']}"]
+                status_col.selectbox(
+                    "决策状态", status_options,
+                    index=status_options.index(current_status),
+                    key=f"decision_status_{decision['key']}",
+                )
+            save_decisions = st.form_submit_button("保存会议记录")
+        if save_decisions:
+            st.session_state["home_decisions_editing"] = False
+            st.rerun()
 
-home_decisions = []
-for decision in decision_specs:
-    home_decisions.append({
-        "待决策事项": decision["title"],
-        "当前依据": decision["basis"],
-        "建议方案": decision["recommendation"],
-        "会议拟定结论": st.session_state[f"decision_choice_{decision['key']}"],
-        "牵头责任人 / 部门": st.session_state[f"decision_owner_{decision['key']}"],
-        "计划完成日期": st.session_state[f"decision_due_{decision['key']}"] or "待排期",
-        "决策状态": st.session_state[f"decision_status_{decision['key']}"],
-    })
+    home_decisions = []
+    for decision in decision_specs:
+        home_decisions.append({
+            "待决策事项": decision["title"],
+            "当前依据": decision["basis"],
+            "建议方案": decision["recommendation"],
+            "会议拟定结论": st.session_state[f"decision_choice_{decision['key']}"],
+            "牵头责任人 / 部门": st.session_state[f"decision_owner_{decision['key']}"],
+            "计划完成日期": st.session_state[f"decision_due_{decision['key']}"] or "待排期",
+            "决策状态": st.session_state[f"decision_status_{decision['key']}"],
+        })
 
 edited_home_decisions = pd.DataFrame(home_decisions)
     st.download_button(
