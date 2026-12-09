@@ -21,8 +21,10 @@ from src.analytics import (
     organization_performance,
     scenario_projection,
     scenario_reference,
+    product_quality_opportunities,
+    channel_roi_by_bank,
 )
-from src.data_io import validate_and_clean
+from src.data_io import validate_and_clean, validate_and_clean_roi
 from src.demo_data import make_demo_data
 
 
@@ -357,6 +359,73 @@ def test_scenario_projection_handles_nonpositive_net_flow_with_margin_changes():
     assert first.net_flow_projection_mode == "flow_rate_delta_pp"
     assert first.projected_net_flow_rate == pytest.approx(base_rate - 0.03)
     assert first.projected_net_flow == pytest.approx(first.projected_sales * (base_rate - 0.03))
+
+
+def test_product_quality_opportunity_surfaces_low_share_high_flow_types():
+    rows = []
+    for month in pd.date_range("2026-01-01", periods=4, freq="MS"):
+        for product_type, sales, rate in [
+            ("固收", 850.0, 0.30),
+            ("养老", 100.0, 0.60),
+            ("权益", 50.0, 0.20),
+        ]:
+            rows.append({
+                "month": month,
+                "product_type": product_type,
+                "sales_amount": sales,
+                "net_flow": sales * rate,
+            })
+    result = product_quality_opportunities(pd.DataFrame(rows))
+    assert result.product_type.tolist() == ["养老"]
+    pension = result.iloc[0]
+    assert pension.sales_share == pytest.approx(0.10)
+    assert pension.net_flow_rate == pytest.approx(0.60)
+    assert pension.net_flow_rate_uplift >= 0.05
+    assert "不等于客户需求" in pension.interpretation_boundary
+
+    short = product_quality_opportunities(pd.DataFrame(rows)[
+        pd.DataFrame(rows)["month"] < pd.Timestamp("2026-03-01")
+    ])
+    assert short.empty
+
+
+def test_channel_roi_validation_and_bank_level_calculation():
+    raw = pd.DataFrame({
+        "period_end": ["2026-01-31", "2026-02-28", "2026-01-31"],
+        "bank": ["示例银行A", "示例银行A", "示例银行B"],
+        "fund_channel_management_fee_income": [1000, 1200, 800],
+        "distribution_commission_cost": [200, 250, 100],
+        "channel_cost": [100, 100, 50],
+        "activity_cost": [50, 80, 30],
+        "sales_cost": [50, 50, 20],
+        "staff_cost": [100, 120, 100],
+        "staff_hours": [10, 12, 8],
+        "allocation_method": ["总行直接归属"] * 3,
+        "allocation_basis": ["财务成本中心"] * 3,
+        "cost_record_id": ["A-1", "A-2", "B-1"],
+    })
+    clean, errors = validate_and_clean_roi(raw)
+    assert not errors
+    result = channel_roi_by_bank(
+        clean, start_date="2026-01-01", end_date="2026-02-28"
+    )
+    bank_a = result[result.bank == "示例银行A"].iloc[0]
+    assert bank_a.attributed_management_fee_income == pytest.approx(2200)
+    assert bank_a.total_cost == pytest.approx(1050)
+    assert bank_a.net_contribution == pytest.approx(1150)
+    assert bank_a.channel_roi == pytest.approx(1150 / 1050)
+    assert bank_a.cost_record_count == 2
+
+    duplicate_id = pd.concat([raw, raw.iloc[[0]]], ignore_index=True)
+    _, duplicate_errors = validate_and_clean_roi(duplicate_id)
+    assert any("费用记录 ID" in error for error in duplicate_errors)
+
+    incomplete = raw.drop(columns=["allocation_basis"])
+    _, incomplete_errors = validate_and_clean_roi(incomplete)
+    assert any("allocation_basis" in error for error in incomplete_errors)
+
+    unmatched_period = channel_roi_by_bank(clean, start_date="2026-03-01", end_date="2026-03-31")
+    assert unmatched_period.empty
 
 
 def test_management_cost_presence_requires_nonempty_numeric_values():
