@@ -368,7 +368,8 @@ def management_metrics(df: pd.DataFrame) -> dict:
         "top_bank_share": float(bank_shares.iloc[0]) if len(bank_shares) else 0.0,
         "top3_bank_share": float(bank_shares.head(3).sum()) if len(bank_shares) else 0.0,
         "bank_hhi": float((bank_shares ** 2).sum()),
-        "bank_concentration_informative": bool(len(banks) > 3),
+        "bank_concentration_informative": bool(len(banks) > 1),
+        "bank_hhi_threshold": (1.5 / len(banks)) if len(banks) > 1 else np.nan,
         "top3_branch_share": float(branch_shares.head(3).sum()) if len(branch_shares) else 0.0,
         "branch_concentration_informative": bool(len(branch_perf) > 3),
         "active_branch_count": int(len(branch_perf)),
@@ -416,12 +417,17 @@ def management_watchlist(df: pd.DataFrame) -> pd.DataFrame:
             "拆解赎回集中银行、产品和客群，核实业绩、到期、资金用途和客户体验原因",
             "赎回率、净流入率、赎回集中度、大额赎回预警",
             "赎回额相对销售额偏高；阈值需结合业务品类校准")
-    if m["bank_concentration_informative"] and m["top3_bank_share"] >= 0.75:
-        add("P1", "合作银行集中度",
-            f"前三家总行贡献 {m['top3_bank_share']:.1%} 销售（共 {m['bank_count']} 家总行）",
-            "制定核心总行维护计划，同时培育第二梯队；核心行出现准入、费率或合作策略变化时准备替代方案",
-            "前三家总行销售 / 净流入 / 保有占比，第二梯队贡献",
-            "至少4家总行时才启用前三家集中度规则，避免少量样本下指标恒等于100%")
+    if (
+        m["bank_concentration_informative"]
+        and m["bank_hhi"] >= m["bank_hhi_threshold"]
+    ):
+        priority = "P1" if m["top_bank_share"] >= 0.60 else "P2"
+        add(priority, "合作银行集中度",
+            f"总行HHI={m['bank_hhi']:.2f}，最大一家贡献 {m['top_bank_share']:.1%}，"
+            f"前三家占比 {m['top3_bank_share']:.1%}（总行样本 {m['bank_count']} 家）",
+            "制定核心总行维护计划，同时培育第二梯队；对单一总行依赖较高时准备合作条件变化预案",
+            "总行HHI、最大一家和前三家销售 / 净流入 / 保有贡献，第二梯队贡献",
+            f"总行HHI高于样本量调整阈值 {m['bank_hhi_threshold']:.2f}（均匀分布基准的1.5倍）")
     if m["branch_concentration_informative"] and m["top3_branch_share"] >= 0.30:
         add("P2", "分支行贡献集中",
             f"前三家分支行贡献 {m['top3_branch_share']:.1%} 销售",
