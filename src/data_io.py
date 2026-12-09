@@ -11,6 +11,7 @@ NUMERIC_COLUMNS = ["sales_amount", "redemption_amount", "net_flow", "end_aum"]
 OPTIONAL_NUMERIC_COLUMNS = [
     "customer_count", "new_customer_count", "active_customer_count",
     "customer_asset_aum", "channel_cost", "activity_cost", "sales_cost",
+    "begin_aum", "investment_pnl", "other_aum_adjustments",
 ]
 OPTIONAL_CATEGORICAL_COLUMNS = [
     "customer_segment", "customer_age_band", "customer_asset_band",
@@ -44,6 +45,9 @@ ALIASES = {
     "渠道费用": "channel_cost", "渠道成本": "channel_cost",
     "活动费用": "activity_cost", "活动成本": "activity_cost",
     "销售成本": "sales_cost", "销售费用": "sales_cost",
+    "期初保有": "begin_aum", "期初规模": "begin_aum",
+    "投资损益": "investment_pnl", "投资收益": "investment_pnl",
+    "其他保有调整": "other_aum_adjustments", "其他规模调整": "other_aum_adjustments",
 }
 
 
