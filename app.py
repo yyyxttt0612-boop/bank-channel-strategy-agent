@@ -287,11 +287,15 @@ def render_section_anchor(prefix: str, anchor: str) -> None:
 
 
 class _OnePagerTrendChart(Flowable):
-    def __init__(self, trend: pd.DataFrame, width: float, height: float = 91):
+    def __init__(
+        self, trend: pd.DataFrame, width: float, height: float = 91,
+        demo_watermark: bool = False,
+    ):
         super().__init__()
         self.trend = trend.tail(12).copy()
         self.width = width
         self.height = height
+        self.demo_watermark = demo_watermark
 
     def wrap(self, availWidth, availHeight):
         self.width = availWidth
@@ -344,14 +348,22 @@ class _OnePagerTrendChart(Flowable):
         canvas.setFillColor(report_colors.HexColor("#2e7d6f"))
         for x, y in points:
             canvas.circle(x, y, 1.8, stroke=0, fill=1)
+        if self.demo_watermark:
+            canvas.setFillColor(report_colors.HexColor("#8b581f"))
+            canvas.setFont("STSong-Light", 5.5)
+            canvas.drawRightString(self.width, 1, "演示数据")
 
 
 class _OnePagerBankChart(Flowable):
-    def __init__(self, bank_data: pd.DataFrame, width: float, height: float = 73):
+    def __init__(
+        self, bank_data: pd.DataFrame, width: float, height: float = 73,
+        demo_watermark: bool = False,
+    ):
         super().__init__()
         self.bank_data = bank_data.head(4).copy()
         self.width = width
         self.height = height
+        self.demo_watermark = demo_watermark
 
     def wrap(self, availWidth, availHeight):
         self.width = availWidth
@@ -382,6 +394,10 @@ class _OnePagerBankChart(Flowable):
             canvas.setFont("Helvetica", 6)
             canvas.drawRightString(self.width, y + 1, f"{amount / 100_000_000:.2f} | {share:.1%}")
             canvas.setFont("STSong-Light", 6.5)
+        if self.demo_watermark:
+            canvas.setFillColor(report_colors.HexColor("#8b581f"))
+            canvas.setFont("STSong-Light", 5.5)
+            canvas.drawRightString(self.width, 0, "演示数据")
 
 
 def build_monthly_onepager_pdf(
@@ -392,6 +408,7 @@ def build_monthly_onepager_pdf(
     data_cutoff: str,
     data_owner: str,
     next_update: str,
+    demo_watermark: bool = False,
 ) -> bytes:
     """Create an A4 portrait one-page operating review PDF with vector charts and decision log."""
     pdfmetrics.registerFont(UnicodeCIDFont("STSong-Light"))
@@ -432,7 +449,10 @@ def build_monthly_onepager_pdf(
         textColor=report_colors.HexColor("#5f6d7c"), wordWrap="CJK",
     )
     story = [
-        Paragraph("银行渠道月度经营一页纸", title_style),
+        Paragraph(
+            "银行渠道月度经营一页纸" + ("｜演示数据" if demo_watermark else ""),
+            title_style,
+        ),
         Paragraph(
             f"分析期间：{pd.Timestamp(data.month.min()):%Y-%m} 至 {pd.Timestamp(data.month.max()):%Y-%m}"
             f"｜数据截止：{data_cutoff}｜数据负责人：{data_owner}｜下次更新：{next_update}",
@@ -470,7 +490,10 @@ def build_monthly_onepager_pdf(
         story.append(Paragraph(f"{index}. {html.escape(conclusion)}", body_style))
     story.extend([
         Paragraph("销售与净流入趋势", heading_style),
-        _OnePagerTrendChart(monthly_trend(data), page_width - 20 * mm, 91),
+        _OnePagerTrendChart(
+            monthly_trend(data), page_width - 20 * mm, 91,
+            demo_watermark=demo_watermark,
+        ),
         Paragraph("总行销售贡献", heading_style),
     ])
     bank_all = grouped_performance(data, "bank").sort_values(
@@ -481,7 +504,10 @@ def build_monthly_onepager_pdf(
     bank_data["sales_share"] = (
         bank_data["sales_amount"] / bank_total if bank_total > 0 else 0.0
     )
-    story.append(_OnePagerBankChart(bank_data, page_width - 20 * mm, 73))
+    story.append(_OnePagerBankChart(
+        bank_data, page_width - 20 * mm, 73,
+        demo_watermark=demo_watermark,
+    ))
     story.append(Paragraph("会议待决策事项", heading_style))
 
     decision_rows = [[
@@ -1290,6 +1316,7 @@ with tab_overview:
     onepager_pdf = build_monthly_onepager_pdf(
         df, kpi, edited_home_decisions, onepager_conclusions,
         data_cutoff_label, owner_label, next_update_label,
+        demo_watermark=is_demo_data,
     )
     st.download_button(
         "导出本月一页纸 PDF（A4 纵向）",
